@@ -37,6 +37,7 @@ from .transfers import TransferMixin
 from .paste_behavior import context_paste_destination
 from .actions_extra import ExtraActionsMixin
 from .desktop import DesktopMixin
+from .toolbar_xml import set_toolbar_default_icon
 from .panes import PaneMixin
 from .movement import MovementMixin
 from .metadata import HEADERS, EXTENSIONS, inspect, failed, quantity, basic_entry, is_dangling_symlink, remote_entry, update_modification, modification_text, normalized_date_format
@@ -1499,14 +1500,9 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         self.view_mode_button.setMenu(mode_popup)
         self.view_mode_button.setToolTip(tr('Mode d’affichage'))
         self.view_mode_button.setAccessibleName(tr('Mode d’affichage'))
-        def update_mode_button():
-            active = next((a for a in mode_popup.actions() if a.isChecked()), self.icons_view_action)
-            fallback = {self.icons_view_action: self.icons_button, self.compact_view_action: self.compact_button, self.details_view_action: self.details_button}[active]
-            self.view_mode_button.setIcon(active.icon() if not active.icon().isNull() else fallback.icon())
-            self.view_mode_button.setToolTip(tr('Mode d’affichage : ') + active.text())
         for mode_action in mode_popup.actions():
-            mode_action.toggled.connect(update_mode_button)
-        update_mode_button()
+            mode_action.toggled.connect(self.update_mode_button)
+        self.update_mode_button()
         self.hidden_action = view_menu.addAction(tr('Afficher les éléments cachés'))
         set_themed_action_icon(self.hidden_action, tr('view-hidden'))
         self.hidden_action.setCheckable(True)
@@ -1853,6 +1849,19 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         button.setMinimumWidth(0)
         button.setContentsMargins(6, 0, 6, 0)
 
+    def update_mode_button(self, *_args):
+        modes = {
+            self.icons_view_action: self.icons_button,
+            self.compact_view_action: self.compact_button,
+            self.details_view_action: self.details_button,
+        }
+        active = next((action for action in modes if action.isChecked()), self.icons_view_action)
+        icon = active.icon()
+        if icon.isNull():
+            icon = modes[active].icon()
+        set_toolbar_default_icon(self, 'view_mode_button', icon)
+        self.view_mode_button.setToolTip(tr('Mode d’affichage : ') + active.text())
+
     def refresh_symbolic_icons(self, *args):
         tr('Use the active platform icon theme, including for native KIO widgets.')
         panes = ([p for tab in self._tabs for p in tab.panes] if hasattr(self, '_tabs')
@@ -1878,9 +1887,8 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         theme_names = {tr('home'): tr('go-home'), tr('back'): tr('go-previous'), tr('forward'): tr('go-next'), tr('up'): tr('go-up'), tr('refresh_button'): tr('view-refresh'), tr('address_toggle'): tr('document-edit'), tr('hidden'): tr('view-hidden'), tr('details_button'): tr('view-list-tree'), tr('icons_button'): tr('view-list-icons'), tr('compact_button'): tr('view-list-details'), tr('preview_button'): tr('view-preview'), tr('preview_panel_button'): tr('sidebar-expand-right'), tr('incomplete_button'): tr('document-properties'), tr('search_button'): tr('edit-find'), tr('split_button'): tr('view-split-left-right'), tr('menu_button'): tr('application-menu')}
         standard_fallbacks = {tr('home'): QStyle.StandardPixmap.SP_DirHomeIcon, tr('back'): QStyle.StandardPixmap.SP_ArrowBack, tr('forward'): QStyle.StandardPixmap.SP_ArrowForward, tr('up'): QStyle.StandardPixmap.SP_ArrowUp, tr('refresh_button'): QStyle.StandardPixmap.SP_BrowserReload, tr('address_toggle'): QStyle.StandardPixmap.SP_FileDialogInfoView, tr('hidden'): QStyle.StandardPixmap.SP_FileDialogInfoView, tr('details_button'): QStyle.StandardPixmap.SP_FileDialogDetailedView, tr('icons_button'): QStyle.StandardPixmap.SP_FileDialogContentsView, tr('compact_button'): QStyle.StandardPixmap.SP_FileDialogContentsView, tr('preview_button'): QStyle.StandardPixmap.SP_FileIcon, tr('preview_panel_button'): QStyle.StandardPixmap.SP_FileDialogInfoView, tr('incomplete_button'): QStyle.StandardPixmap.SP_MessageBoxInformation, tr('search_button'): QStyle.StandardPixmap.SP_FileDialogContentsView, tr('split_button'): QStyle.StandardPixmap.SP_FileDialogContentsView, tr('menu_button'): QStyle.StandardPixmap.SP_TitleBarMenuButton}
         for name, theme in theme_names.items():
-            button = getattr(self, name, None)
-            if button is not None:
-                button.setIcon(themed_icon(theme, self, standard_fallbacks.get(name)))
+            if getattr(self, name, None) is not None:
+                set_toolbar_default_icon(self, name, themed_icon(theme, self, standard_fallbacks.get(name)))
         for name in button_names:
             button = getattr(self, name, None)
             if button is not None:

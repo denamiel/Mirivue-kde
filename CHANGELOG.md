@@ -1,3 +1,7 @@
+# 1.0.7 — 2 décembre 2026
+
+- Les icônes personnalisées de la barre d’outils restent en place lors des changements de thème ou de mode d’affichage, y compris pour les commandes présentes dans les deux barres.
+
 # 1.0.6 — 25 novembre 2026
 
 - Les menus principaux restent rattachés à la fenêtre Qt si la barre de menus est remplacée.

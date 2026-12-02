@@ -1,13 +1,14 @@
 """Real Qt controls and XMLGUI adapter; native editor has separate KF6 tests."""
 from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import sys
 import unittest
 from unittest.mock import patch
 from PySide6.QtCore import QSettings, QObject, Qt, QCoreApplication, QEvent
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QApplication,QMainWindow,QToolBar,QWidget,QHBoxLayout,
-                              QMenu,QGroupBox,QToolButton)
+                              QMenu,QGroupBox,QToolButton,QWidgetAction)
 from PySide6.QtTest import QSignalSpy
 from mirivue.configuration import ConfigurationDialog
 from mirivue.menu_visibility import MenuVisibility
@@ -88,6 +89,157 @@ class TestInterfacePolish(unittest.TestCase):
         self.assertEqual(bars['before_paths'],[('action','up'),('separator',''),('spacer','')])
         self.assertEqual(bars['after_paths'],[('action','up')])
         self.assertEqual(properties['up'],{'icon':'folder','iconText':'Parent personnalisé','priority':'0'})
+    def toolbar_window(self):
+        window = QMainWindow()
+        self.dialogs.append(window)
+        window.navigation_bar = QToolBar(window)
+        window.left_toolbar_layout = QHBoxLayout(QWidget(window))
+        window.right_toolbar_layout = QHBoxLayout(QWidget(window))
+        for name, label in TOOLBAR:
+            button = QToolButton(window)
+            button.setText(label)
+            setattr(window, name, button)
+        return window
+
+    def toolbar_test_icon(self):
+        icon_name = 'mirivue-test-toolbar'
+        pixmap = QPixmap(16, 16)
+        pixmap.fill(Qt.GlobalColor.red)
+        self.assertTrue(pixmap.save(str(Path(self.temp.name) / f'{icon_name}.png')))
+        original_paths = QIcon.fallbackSearchPaths()
+        self.addCleanup(QIcon.setFallbackSearchPaths, original_paths)
+        QIcon.setFallbackSearchPaths([self.temp.name, *original_paths])
+        custom = QIcon.fromTheme(icon_name)
+        self.assertFalse(custom.isNull())
+        return icon_name, custom.pixmap(16).toImage()
+
+    def test_details_toolbar_icon_survives_theme_refresh(self):
+        from mirivue.app import Window
+        from mirivue.toolbar_xml import decode, render
+
+        window = self.toolbar_window()
+        Window.refresh_symbolic_icons(window)
+        default = window.details_button.icon().pixmap(16).toImage()
+        icon_name, expected = self.toolbar_test_icon()
+
+        xml = f"""<gui>
+            <ToolBar name="after_paths"><Action name="details_button"/></ToolBar>
+            <ActionProperties><Action name="details_button" icon="{icon_name}"/></ActionProperties>
+        </gui>"""
+        bars, properties = decode(xml, dict(TOOLBAR))
+        render(window, bars, properties)
+        button = window.details_button
+        self.assertEqual(button.icon().pixmap(16).toImage(), expected)
+        Window.refresh_symbolic_icons(window)
+        self.assertEqual(button.icon().pixmap(16).toImage(), expected)
+
+        for layout in (window.left_toolbar_layout, window.right_toolbar_layout):
+            while layout.count():
+                layout.takeAt(0)
+        render(window, bars, {})
+        self.assertFalse(button.icon().isNull())
+        self.assertEqual(button.icon().pixmap(16).toImage(), default)
+
+    def test_display_mode_icon_survives_mode_changes_in_both_toolbars(self):
+        from mirivue.app import Window
+        from mirivue.toolbar_xml import render
+
+        window = self.toolbar_window()
+        icon_name, custom = self.toolbar_test_icon()
+        group = QActionGroup(window)
+        for name, color in (('icons', Qt.GlobalColor.blue),
+                            ('compact', Qt.GlobalColor.green),
+                            ('details', Qt.GlobalColor.yellow)):
+            action = QAction(name, window)
+            action.setCheckable(True)
+            pixmap = QPixmap(16, 16)
+            pixmap.fill(color)
+            action.setIcon(QIcon(pixmap))
+            group.addAction(action)
+            setattr(window, f'{name}_view_action', action)
+            action.toggled.connect(lambda _: Window.update_mode_button(window))
+        window.details_view_action.setChecked(True)
+
+        bars = {'before_paths': [('action', 'view_mode_button')],
+                'after_paths': [('action', 'view_mode_button')]}
+        render(window, bars, {'view_mode_button': {'icon': icon_name}})
+        window.icons_view_action.setChecked(True)
+        button = window.view_mode_button
+        copy = window.right_toolbar_layout.itemAt(0).widget()
+        for widget in (button, copy):
+            self.assertEqual(widget.icon().pixmap(16).toImage(), custom)
+
+        for layout in (window.left_toolbar_layout, window.right_toolbar_layout):
+            while layout.count():
+                layout.takeAt(0)
+        render(window, bars, {})
+        copy = window.right_toolbar_layout.itemAt(0).widget()
+        for widget in (button, copy):
+            self.assertEqual(widget.icon().pixmap(16).toImage(),
+                             window.icons_view_action.icon().pixmap(16).toImage())
+        window.compact_view_action.setChecked(True)
+        for widget in (button, copy):
+            self.assertEqual(widget.icon().pixmap(16).toImage(),
+                             window.compact_view_action.icon().pixmap(16).toImage())
+
+    def test_returning_to_legacy_toolbar_restores_default_presentation(self):
+        from mirivue.app import Window
+        from mirivue.desktop import DesktopMixin
+
+        window = self.toolbar_window()
+        window.settings = self.settings
+        window.toolbar_state = lambda: DesktopMixin.toolbar_state(window)
+        window.navigation_layout = QHBoxLayout(QWidget(window))
+        window.address_stack = QWidget(window)
+        window.address_toggle = QToolButton(window)
+        window.toolbar_path_action = QAction(window)
+        window.menu_visibility = SimpleNamespace(apply=lambda: None)
+        window.sync_path_toolbar_alignment = lambda: None
+        Window.refresh_symbolic_icons(window)
+        button = window.details_button
+        default = button.icon().pixmap(16).toImage()
+        default_text = button.text()
+        icon_name, custom = self.toolbar_test_icon()
+        legacy = {'order': ['details_button'], 'hidden': [], 'before_paths': []}
+        xml = f"""<gui>
+            <ToolBar name="after_paths"><Action name="details_button"/></ToolBar>
+            <ActionProperties>
+                <Action name="details_button" icon="{icon_name}" iconText="Personnalisé"/>
+            </ActionProperties>
+        </gui>"""
+        library.write(self.settings, 'toolbar', {**legacy, 'xml': xml})
+        DesktopMixin.apply_toolbar(window)
+        self.assertEqual(button.icon().pixmap(16).toImage(), custom)
+
+        library.write(self.settings, 'toolbar', legacy)
+        DesktopMixin.apply_toolbar(window)
+        self.assertEqual(button.icon().pixmap(16).toImage(), default)
+        self.assertEqual(button.text(), default_text)
+        Window.refresh_symbolic_icons(window)
+        self.assertEqual(button.icon().pixmap(16).toImage(), default)
+
+    def test_menu_toolbar_icon_is_shared_by_the_default_action_and_its_buttons(self):
+        from mirivue.toolbar_xml import render
+
+        class MenuAction(QWidgetAction):
+            def createWidget(self, parent):
+                button = QToolButton(parent)
+                button.setDefaultAction(self)
+                return button
+
+        window = self.toolbar_window()
+        icon_name, expected = self.toolbar_test_icon()
+        action = MenuAction(window)
+        window.menu_visibility = SimpleNamespace(native=True, open_action=action)
+        window.menu_button.setDefaultAction(action)
+        bars = {'before_paths': [('action', 'menu_button')],
+                'after_paths': [('action', 'menu_button')]}
+        render(window, bars, {'menu_button': {'icon': icon_name}})
+        copy = window.right_toolbar_layout.itemAt(0).widget()
+        action.setToolTip('Menu personnalisé')
+        for item in (action, window.menu_button, copy):
+            self.assertEqual(item.icon().pixmap(16).toImage(), expected)
+
     def test_toolbar_mirrors_execute_once_and_follow_checked_and_enabled_state(self):
         from mirivue.toolbar_xml import render
         window=QMainWindow();self.dialogs.append(window)
