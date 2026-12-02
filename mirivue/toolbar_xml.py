@@ -80,16 +80,39 @@ class Mirror(QObject):
         return False
 
 
-def render(window, bars, properties):
-    """Render the two XMLGUI command groups; leave the path containers intact."""
-    from .desktop import TOOLBAR
-    known = dict(TOOLBAR)
+def set_toolbar_default_icon(window, name, default):
+    """Apply the current default or the XMLGUI override to every copy."""
+    widget = getattr(window, name)
+    presentations = getattr(window, '_toolbar_presentations', {})
+    if name in presentations:
+        _, text, style = presentations[name]
+        presentations[name] = (default, text, style)
+    custom = widget.property('_mirivue_toolbar_icon')
+    icon = QIcon.fromTheme(custom, default) if custom else default
+    menu = getattr(window, 'menu_visibility', None)
+    if name == 'menu_button' and getattr(menu, 'native', False):
+        # KHamburgerMenu uses this action as the default action of each button.
+        menu.open_action.setIcon(icon)
+    widget.setIcon(icon)
+    for copy in getattr(window, '_toolbar_icon_copies', {}).get(name, ()):
+        copy.setIcon(icon)
+
+
+def clear_toolbar_copies(window):
     for item in getattr(window, '_toolbar_xml_widgets', []):
         if item.property('_mirivue_native_menu_clone'):
             window.menu_visibility.open_action.releaseWidget(item)
         else:
             item.hide(); item.deleteLater()
     window._toolbar_xml_widgets = []
+    window._toolbar_icon_copies = {}
+
+
+def render(window, bars, properties):
+    """Render the two XMLGUI command groups; leave the path containers intact."""
+    from .desktop import TOOLBAR
+    known = dict(TOOLBAR)
+    clear_toolbar_copies(window)
     if not hasattr(window, '_toolbar_presentations'):
         window._toolbar_presentations = {
             name:(getattr(window,name).icon(), getattr(window,name).text(),
@@ -101,7 +124,8 @@ def render(window, bars, properties):
         widget = getattr(window, name)
         icon,text,style = window._toolbar_presentations[name]
         values = properties.get(name,{})
-        widget.setIcon(QIcon.fromTheme(values['icon']) if 'icon' in values else icon)
+        widget.setProperty('_mirivue_toolbar_icon', values.get('icon', ''))
+        set_toolbar_default_icon(window, name, icon)
         widget.setText(values.get('iconText', text))
         if isinstance(widget,QToolButton):
             widget.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly
@@ -118,13 +142,15 @@ def render(window, bars, properties):
                         widget.setProperty('_mirivue_native_menu_clone', True)
                     else:
                         widget = QToolButton(window)
-                        widget.setIcon(source.icon()); widget.setText(source.text())
+                        widget.setText(source.text())
                         if isinstance(source,QToolButton):
                             widget.setToolButtonStyle(source.toolButtonStyle())
                             widget.setMenu(source.menu()); widget.setPopupMode(source.popupMode())
                         Mirror(source,widget)
                         for action in source.actions():
                             widget.addAction(action)
+                    widget.setIcon(source.icon())
+                    window._toolbar_icon_copies.setdefault(name, []).append(widget)
                     window._toolbar_xml_widgets.append(widget)
                 else:
                     widget = source

@@ -116,7 +116,7 @@ class DesktopMixin:
         while self.right_toolbar_layout.count():
             self.right_toolbar_layout.takeAt(0)
         from . import library
-        from .toolbar_xml import decode, render, encode_legacy
+        from .toolbar_xml import clear_toolbar_copies, decode, encode_legacy, render, set_toolbar_default_icon
         saved = library.read(self.settings, 'toolbar', {})
         document = saved.get('xml') if isinstance(saved, dict) else None
         if document:
@@ -127,9 +127,14 @@ class DesktopMixin:
             render(self, bars, properties)
         else:
             # A profile not yet edited through KDE retains its exact legacy layout.
-            for item in getattr(self, '_toolbar_xml_widgets', []):
-                item.hide(); item.deleteLater()
-            self._toolbar_xml_widgets = []
+            clear_toolbar_copies(self)
+            for name, (icon, text, style) in getattr(self, '_toolbar_presentations', {}).items():
+                widget = getattr(self, name)
+                widget.setProperty('_mirivue_toolbar_icon', '')
+                set_toolbar_default_icon(self, name, icon)
+                widget.setText(text)
+                if isinstance(widget, QToolButton):
+                    widget.setToolButtonStyle(style)
             for name in order:
                 widget = getattr(self, name)
                 widget.setVisible(name not in hidden)
