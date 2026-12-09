@@ -1,3 +1,7 @@
+# 1.0.8 — 9 décembre 2026
+
+- Mirivue KDE démarre avec les dépendances Python de la distribution, même si une version incompatible de PySide6 est installée dans le dossier utilisateur.
+
 # 1.0.7 — 2 décembre 2026
 
 - Les icônes personnalisées de la barre d’outils restent en place lors des changements de thème ou de mode d’affichage, y compris pour les commandes présentes dans les deux barres.

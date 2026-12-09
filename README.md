@@ -1,8 +1,8 @@
 # Mirivue KDE
 
 Gestionnaire de fichiers multimédia à deux panneaux pour KDE Plasma.
-Version corrective préparée : **1.0.7**.
-Le masquage des éléments cachés au démarrage respecte le choix de configuration dans tous les volets et onglets initiaux.
+Version corrective préparée : **1.0.8**.
+Le lanceur évite les conflits entre un PySide6 installé dans le dossier utilisateur et les bibliothèques Qt de KDE.
 La disponibilité des paquets dépend des publications réussies dans les dépôts ci-dessous.
 
 La portée des contrôles et leurs limites sont décrites dans [la qualification de la version 1.0](docs/VALIDATION-1.0.md).
