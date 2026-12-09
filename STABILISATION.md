@@ -2,7 +2,7 @@
 
 Base auditée : **1.0.0-beta.6**, main `faa828e0929dd91d3fe439a05b25048e7ebbe38b`.
 Version stable précédente : **1.0.1**, publiée.
-Candidat correctif préparé : **1.0.7**, conservation des icônes personnalisées de la barre d’outils.
+Candidat correctif préparé : **1.0.8**, prévention des conflits entre le PySide6 utilisateur et Qt au démarrage.
 La publication suit les contrôles GitHub et le circuit protégé existant.
 Bilan daté et preuves : [audit stable](docs/AUDIT-STABLE.md) et [qualification 1.0](docs/VALIDATION-1.0.md).
 
