@@ -39,7 +39,7 @@ add_missing() {
 }
 
 python_imports() {
-  /usr/bin/python3 -c "$1" >/dev/null 2>&1
+  /usr/bin/python3 -s -c "$1" >/dev/null 2>&1
 }
 
 check_dependencies() {
@@ -297,8 +297,8 @@ cp -a -- "$source_dir/LICENSES" "$staging/licenses/"
   install -m 0755 "$build_dir/libmirivue-dolphin-view.so" "$staging/tools/"
 ) || { show_error 'La compilation des assistants KDE a échoué. Installez cmake, ninja, extra-cmake-modules et les bibliothèques de développement KF6.'; exit 1; }
 chmod u+x "$staging/Lancer.sh"
-(cd "$staging" && /usr/bin/python3 -m mirivue --version >/dev/null)
-(cd "$staging" && QT_QPA_PLATFORM=offscreen /usr/bin/python3 -m mirivue --smoke-test >/dev/null)
+(cd "$staging" && /usr/bin/python3 -s -m mirivue --version >/dev/null)
+(cd "$staging" && QT_QPA_PLATFORM=offscreen /usr/bin/python3 -s -m mirivue --smoke-test >/dev/null)
 
 if [[ -e "$target" ]]; then
   rm -rf -- "$previous"

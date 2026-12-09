@@ -47,8 +47,9 @@ for argument in "$@"; do
 done
 set -- "${launch_args[@]}"
 cd -- "$(dirname -- "$(readlink -f -- "$0")")"
+# Keep user-installed PySide6 wheels from mixing their Qt with system KDE libraries.
 if [[ "${1:-}" == "--version" || "${1:-}" == "--diagnostic" || "${1:-}" == "--smoke-test" ]]; then
-    exec /usr/bin/python3 -m mirivue "$@"
+    exec /usr/bin/python3 -s -m mirivue "$@"
 fi
 # PipeWire is Plasma’s native audio path. Prefer Qt’s GStreamer backend when
 # its plugin is installed; FFmpeg remains the fallback on smaller systems.
@@ -62,7 +63,7 @@ if [[ -z "${PULSE_PROP:-}" ]]; then
 fi
 mkdir -p -- "${XDG_STATE_HOME:-$HOME/.local/state}/mirivue"
 log_file="${XDG_STATE_HOME:-$HOME/.local/state}/mirivue/dernier-lancement.log"
-if ! /usr/bin/python3 -m mirivue "$@" >"$log_file" 2>&1; then
+if ! /usr/bin/python3 -s -m mirivue "$@" >"$log_file" 2>&1; then
     message="Mirivue n’a pas pu démarrer. Relancez Installer.sh depuis l’archive extraite. Rapport : $log_file"
     if command -v kdialog >/dev/null; then
         kdialog --error "$message"

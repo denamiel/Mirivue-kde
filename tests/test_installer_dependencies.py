@@ -1,4 +1,8 @@
+import os
 from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 
@@ -40,6 +44,38 @@ class TestInstallerDependencies(unittest.TestCase):
             self.assertIn(module, self.installer)
         self.assertIn('sys.version_info[:2] >= (3, 11)', self.installer)
         self.assertIn('(6, 8) <= v < (7, 0)', self.installer)
+
+    def test_launcher_ignores_user_python_packages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            launcher = root / 'Lancer.sh'
+            shutil.copyfile(ROOT / 'Lancer.sh', launcher)
+            env = dict(os.environ, XDG_STATE_HOME=str(root / 'state'),
+                       PYTHONUSERBASE=str(root / 'user-base'), XDG_CURRENT_DESKTOP='KDE')
+            for name in ('PYTHONNOUSERSITE', 'PYTHONPATH', 'PYTHONHOME'):
+                env.pop(name, None)
+            user_site = Path(subprocess.check_output(
+                ['/usr/bin/python3', '-s', '-c', 'import site; print(site.getusersitepackages())'],
+                env=env, text=True,
+            ).strip())
+            user_site.mkdir(parents=True)
+            (user_site / 'PySide6.py').write_text('raise RuntimeError("user PySide6 loaded")\n')
+            package = root / 'mirivue'
+            package.mkdir()
+            (package / '__init__.py').touch()
+            (package / '__main__.py').write_text(
+                'import importlib.util, site\n'
+                'spec = importlib.util.find_spec("PySide6")\n'
+                'assert spec is None or spec.origin != site.getusersitepackages() + "/PySide6.py"\n'
+            )
+            for args in ([], ['--version'], ['--diagnostic'], ['--smoke-test'],
+                         ['--file-manager-service']):
+                with self.subTest(args=args):
+                    result = subprocess.run(
+                        ['/bin/bash', str(launcher), *args], env=env,
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_external_tools_and_kio_libraries_are_checked(self):
         for component in ('ffmpeg', 'ffprobe', 'mediainfo', 'ark', '7z', '7zz', 'unar', 'unrar', 'exiftool', 'mkvpropedit', 'mkvextract'):
