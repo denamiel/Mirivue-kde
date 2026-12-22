@@ -118,6 +118,17 @@ if [ -d $media/repo ]; then
   echo '--- diagnostic Mirivue ---'
   pgrep -af 'mirivue' | cut -c1-200
   echo "sortie de Mirivue :"; tail -n 20 /tmp/mirivue.out
+  # Le lanceur redirige Python vers dernier-lancement.log avant d'ouvrir kdialog.
+  # Ce journal de l'invité jetable est indispensable si la fenêtre n'apparaît pas.
+  if [ -r /home/liveuser/.local/state/mirivue/dernier-lancement.log ]; then
+    echo '--- journal du lanceur Mirivue ---'
+    tail -n 160 /home/liveuser/.local/state/mirivue/dernier-lancement.log
+  fi
+  if [ -z "$ligne" ]; then
+    echo '--- diagnostic des composants installés ---'
+    rpm -q mirivue-kde plasma-workspace kwin qt6-qtbase qt6-qtwayland python3-pyside6 python3-shiboken6
+    dans_session mirivue-kde --diagnostic 2>&1
+  fi
   dans_session busctl --user list --no-legend 2>/dev/null | grep -i -e mirivue -e FileManager1 | cut -c1-160
   fenetres Mirivue
   echo '--- fin du diagnostic ---'
