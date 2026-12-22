@@ -40,8 +40,13 @@ rm -rf "$gnupg"
 sudo docker run --rm -e CLE_EMPREINTE="$CLE_EMPREINTE" -v "$travail/iso-root:/iso-root" -v "$rpmdir:/in:ro" -v "$travail/out:/out" -v "$travail/meta:/meta" -v "$travail/cle.gpg:/cle.gpg:ro" fedora:45 bash -euo pipefail -c '
   dnf -y install createrepo_c rpm >/dev/null
   mkdir -p /cache
+  # KIO peut utiliser des symboles introduits par une version récente de
+  # KCoreAddons sans dépendance RPM suffisamment stricte. Éviter les mises
+  # à jour partielles de Frameworks en résolvant tous les KF6 installés
+  # avec Mirivue dans la même transaction, sur la base de lISO.
   dnf -y --installroot=/iso-root --use-host-config --releasever=45 --setopt=install_weak_deps=False \
-      --setopt=keepcache=1 --setopt=cachedir=/cache install --downloadonly /in/mirivue-kde-*.rpm 2>&1 | tail -n 40
+      --setopt=keepcache=1 --setopt=cachedir=/cache do --downloadonly \
+      --action=install /in/mirivue-kde-*.rpm --action=upgrade "kf6-*" 2>&1 | tail -n 40
   # dnf5 range les RPM téléchargés dans son cache : on les rassemble à plat.
   { find /cache /iso-root/var/cache /var/cache -name "*.rpm" -type f 2>/dev/null || true; } | while read -r f; do [ -e "/out/$(basename "$f")" ] || cp "$f" /out/; done
   n=$(ls /out/*.rpm 2>/dev/null | wc -l); echo "RPM téléchargés (hors Mirivue) : $n"
