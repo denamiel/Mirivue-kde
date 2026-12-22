@@ -65,10 +65,28 @@ if [ -d $media/repo ]; then
   echo '--- scénario Mirivue ---'
   echo "reseau=$(timeout 6 curl -sS -o /dev/null -m 4 https://fedoraproject.org >/dev/null 2>&1 && echo present || echo absent)"
   echo "rpm_sha256_media=$(sha256sum $media/repo/mirivue-kde-*.rpm | cut -d' ' -f1)"
+  # Le Fedora Live utilise un OverlayFS temporaire dans le tmpfs /run.
+  # Les mises à jour des dépendances peuvent dépasser sa taille par défaut.
+  # La VM CI dispose de 12 Gio ; limiter le tmpfs à 6 Gio garde de la marge
+  # pour Plasma et le noyau. Aucun disque de l'hôte n'est modifié.
+  echo '--- espace invité avant préparation ---'
+  findmnt -n -o TARGET,FSTYPE,OPTIONS --target /; findmnt -n -o TARGET,FSTYPE,OPTIONS --target /run
+  df -h / /run /tmp
+  if [ "$(findmnt -n -o FSTYPE --target /run)" = tmpfs ]; then
+    mount -o remount,size=6G /run || echo 'ERREUR : impossible de redimensionner le tmpfs /run'
+  fi
+  echo '--- espace invité avant DNF ---'
+  df -h / /run /tmp
+  # Rejouer le delta RPM résolu et vérifié sur l'hôte, y compris les mises
+  # à jour explicites de KF6. Installer seulement mirivue-kde laisserait
+  # DNF ignorer des mises à jour ABI indispensables déjà dans le dépôt.
   dnf -y --setopt=reposdir=/nonexistent --repofrompath=lab,file://$media/repo \
-      --setopt=lab.gpgcheck=0 --setopt=install_weak_deps=False install mirivue-kde > /tmp/dnf-install.log 2>&1
-  echo "dnf_install_code=$?"
-  echo '--- fin du journal dnf ---'; tail -n 15 /tmp/dnf-install.log
+      --setopt=lab.gpgcheck=0 --setopt=install_weak_deps=False install "$media/repo/"*.rpm > /tmp/dnf-install.log 2>&1
+  code_dnf=$?
+  echo "dnf_install_code=$code_dnf"
+  echo '--- espace invité après DNF ---'
+  df -h / /run /tmp; df -i / /run /tmp
+  echo '--- fin du journal dnf ---'; tail -n 40 /tmp/dnf-install.log
   echo "mirivue_nevra=$(rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' mirivue-kde 2>&1)"
   echo "mirivue_version=$(dans_session mirivue-kde --version 2>&1 | tail -n1)"
 
@@ -103,6 +121,17 @@ if [ -d $media/repo ]; then
   echo '--- diagnostic Mirivue ---'
   pgrep -af 'mirivue' | cut -c1-200
   echo "sortie de Mirivue :"; tail -n 20 /tmp/mirivue.out
+  # Le lanceur redirige Python vers dernier-lancement.log avant d'ouvrir kdialog.
+  # Ce journal de l'invité jetable est indispensable si la fenêtre n'apparaît pas.
+  if [ -r /home/liveuser/.local/state/mirivue/dernier-lancement.log ]; then
+    echo '--- journal du lanceur Mirivue ---'
+    tail -n 160 /home/liveuser/.local/state/mirivue/dernier-lancement.log
+  fi
+  if [ -z "$ligne" ]; then
+    echo '--- diagnostic des composants installés ---'
+    rpm -q mirivue-kde plasma-workspace kwin qt6-qtbase qt6-qtwayland python3-pyside6 python3-shiboken6 kf6-kcoreaddons kf6-kio-widgets-libs
+    dans_session mirivue-kde --diagnostic 2>&1
+  fi
   dans_session busctl --user list --no-legend 2>/dev/null | grep -i -e mirivue -e FileManager1 | cut -c1-160
   fenetres Mirivue
   echo '--- fin du diagnostic ---'

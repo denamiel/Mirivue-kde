@@ -225,6 +225,7 @@ jobs:
           . tests/testlab/plasma_vm/image.env
           tests/testlab/plasma_vm/preparer_depot.sh ~/iso-cache/"$ISO_NOM" "$PWD/rpm-commit" "$PWD/depot" 2>&1 | tee depot.log
       - name: Prototype existant, session Plasma réelle et création par clavier
+        id: plasma-session
         shell: bash
         run: |
           set -euo pipefail
@@ -233,13 +234,16 @@ jobs:
           . tests/testlab/plasma_vm/image.env
           tests/testlab/plasma_vm/conteneur.sh python3 tests/testlab/plasma_vm/pilote.py \
             --iso ~/iso-cache/"$ISO_NOM" --artefacts plasma-artefacts \
-            --paquets "$PWD/depot/repo" --attendu "$PWD/depot/attendu.json" --delai 1500 --saisie
+            --paquets "$PWD/depot/repo" --attendu "$PWD/depot/attendu.json" --memoire 12G --delai 1500 --saisie
       - name: Nettoyage et permissions KVM identiques
         if: always()
         shell: bash
+        env:
+          PLASMA_SESSION_OUTCOME: ${{ steps.plasma-session.outcome }}
         run: |
           set -euo pipefail
-          sudo chown -R "$(id -u):$(id -g)" plasma-artefacts 2>/dev/null || true
+          mkdir -p plasma-artefacts
+          sudo chown -R "$(id -u):$(id -g)" plasma-artefacts
           stat -c '%n %a %U:%G' /dev/kvm > "$RUNNER_TEMP/plasma-kvm-after.txt"
           cmp "$RUNNER_TEMP/plasma-kvm-before.txt" "$RUNNER_TEMP/plasma-kvm-after.txt"
           cp "$RUNNER_TEMP/plasma-kvm-before.txt" "$RUNNER_TEMP/plasma-kvm-after.txt" plasma-artefacts/
@@ -247,7 +251,14 @@ jobs:
           if compgen -G "$RUNNER_TEMP/plasma-vm-*" >/dev/null; then exit 1; fi
           git diff --exit-code
           git diff --cached --exit-code
-          cat plasma-artefacts/resume.md >> "$GITHUB_STEP_SUMMARY"
+          if [[ -f plasma-artefacts/resume.md ]]; then
+            cat plasma-artefacts/resume.md >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$PLASMA_SESSION_OUTCOME" == success ]]; then
+            echo "Résumé Plasma manquant malgré le succès du test." >&2
+            exit 1
+          else
+            echo "Pas de résumé Plasma : session non terminée avec succès ($PLASMA_SESSION_OUTCOME)." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

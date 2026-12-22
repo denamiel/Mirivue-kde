@@ -16,15 +16,15 @@ cleanup() { for m in rootfs squash iso; do sudo umount "$travail/$m" 2>/dev/null
 trap cleanup EXIT
 mkdir -p "$travail"/{iso,squash,rootfs,iso-root}
 sudo mount -o loop,ro "$iso" "$travail/iso"
-squash=$(sudo find "$travail/iso" -iname 'squashfs.img' | head -n1)
+squash=$(sudo find "$travail/iso" -iname 'squashfs.img' -print -quit)
 [ -n "$squash" ] || { echo "squashfs.img introuvable dans l'ISO" >&2; exit 1; }
 echo "type de l'image : $(file -b "$squash" 2>/dev/null || true) ; $(sudo head -c 4 "$squash" | xxd -p)"
 # squashfs ou erofs selon l'image : le noyau détecte le type.
 sudo mount -o loop,ro "$squash" "$travail/squash" || { sudo modprobe erofs 2>&1 || true; sudo mount -o loop,ro "$squash" "$travail/squash"; }
-rootfs=$(sudo find "$travail/squash" -iname 'rootfs.img' | head -n1)
+rootfs=$(sudo find "$travail/squash" -iname 'rootfs.img' -print -quit)
 if [ -n "$rootfs" ]; then sudo mount -o loop,ro "$rootfs" "$travail/rootfs"; racine=$travail/rootfs
 else racine=$travail/squash; fi          # image sans couche ext4 intermédiaire
-bd=$(sudo find "$racine/usr/lib/sysimage/rpm" "$racine/var/lib/rpm" -maxdepth 0 -type d 2>/dev/null | head -n1)
+bd=$(sudo find "$racine/usr/lib/sysimage/rpm" "$racine/var/lib/rpm" -maxdepth 0 -type d -print -quit 2>/dev/null)
 [ -n "$bd" ] || { echo "base RPM de l'ISO introuvable" >&2; exit 1; }
 sudo mkdir -p "$travail/iso-root/usr/lib/sysimage" "$travail/iso-root/etc"
 sudo cp -a "$bd" "$travail/iso-root/usr/lib/sysimage/rpm"
@@ -40,13 +40,19 @@ rm -rf "$gnupg"
 sudo docker run --rm -e CLE_EMPREINTE="$CLE_EMPREINTE" -v "$travail/iso-root:/iso-root" -v "$rpmdir:/in:ro" -v "$travail/out:/out" -v "$travail/meta:/meta" -v "$travail/cle.gpg:/cle.gpg:ro" fedora:45 bash -euo pipefail -c '
   dnf -y install createrepo_c rpm >/dev/null
   mkdir -p /cache
+  # KIO peut utiliser des symboles introduits par une version récente de
+  # KCoreAddons sans dépendance RPM suffisamment stricte. Éviter les mises
+  # à jour partielles de Frameworks en résolvant tous les KF6 installés
+  # avec Mirivue dans la même transaction, sur la base de lISO.
   dnf -y --installroot=/iso-root --use-host-config --releasever=45 --setopt=install_weak_deps=False \
-      --setopt=keepcache=1 --setopt=cachedir=/cache install --downloadonly /in/mirivue-kde-*.rpm 2>&1 | tail -n 40
+      --setopt=keepcache=1 --setopt=cachedir=/cache do --downloadonly \
+      --action=install /in/mirivue-kde-*.rpm --action=upgrade "kf6-*" 2>&1 | tail -n 40
   # dnf5 range les RPM téléchargés dans son cache : on les rassemble à plat.
   { find /cache /iso-root/var/cache /var/cache -name "*.rpm" -type f 2>/dev/null || true; } | while read -r f; do [ -e "/out/$(basename "$f")" ] || cp "$f" /out/; done
   n=$(ls /out/*.rpm 2>/dev/null | wc -l); echo "RPM téléchargés (hors Mirivue) : $n"
   [ "$n" -ge 1 ] || { echo "dépendances attendues non téléchargées ($n)" >&2; exit 1; }
-  ls /out | head -n 60
+  # Lire toute la sortie pour éviter SIGPIPE avec pipefail, même si > 60 RPM.
+  ls /out | sed -n "1,60p"
   # Signatures : toute RPM Fedora doit être signée par la clé Fedora 45 épinglée (image.env) ; seule Mirivue est non signée.
   rpmkeys --import /cle.gpg
   id_cle=$(echo "$CLE_EMPREINTE" | tail -c 17 | tr A-F a-f)
