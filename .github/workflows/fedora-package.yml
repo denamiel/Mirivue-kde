@@ -234,7 +234,7 @@ jobs:
           . tests/testlab/plasma_vm/image.env
           tests/testlab/plasma_vm/conteneur.sh python3 tests/testlab/plasma_vm/pilote.py \
             --iso ~/iso-cache/"$ISO_NOM" --artefacts plasma-artefacts \
-            --paquets "$PWD/depot/repo" --attendu "$PWD/depot/attendu.json" --delai 1500 --saisie
+            --paquets "$PWD/depot/repo" --attendu "$PWD/depot/attendu.json" --memoire 12G --delai 1500 --saisie
       - name: Nettoyage et permissions KVM identiques
         if: always()
         shell: bash
