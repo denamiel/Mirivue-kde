@@ -77,8 +77,11 @@ if [ -d $media/repo ]; then
   fi
   echo '--- espace invité avant DNF ---'
   df -h / /run /tmp
+  # Rejouer le delta RPM résolu et vérifié sur l'hôte, y compris les mises
+  # à jour explicites de KF6. Installer seulement mirivue-kde laisserait
+  # DNF ignorer des mises à jour ABI indispensables déjà dans le dépôt.
   dnf -y --setopt=reposdir=/nonexistent --repofrompath=lab,file://$media/repo \
-      --setopt=lab.gpgcheck=0 --setopt=install_weak_deps=False install mirivue-kde > /tmp/dnf-install.log 2>&1
+      --setopt=lab.gpgcheck=0 --setopt=install_weak_deps=False install "$media/repo/"*.rpm > /tmp/dnf-install.log 2>&1
   code_dnf=$?
   echo "dnf_install_code=$code_dnf"
   echo '--- espace invité après DNF ---'
@@ -126,7 +129,7 @@ if [ -d $media/repo ]; then
   fi
   if [ -z "$ligne" ]; then
     echo '--- diagnostic des composants installés ---'
-    rpm -q mirivue-kde plasma-workspace kwin qt6-qtbase qt6-qtwayland python3-pyside6 python3-shiboken6
+    rpm -q mirivue-kde plasma-workspace kwin qt6-qtbase qt6-qtwayland python3-pyside6 python3-shiboken6 kf6-kcoreaddons kf6-kio-widgets-libs
     dans_session mirivue-kde --diagnostic 2>&1
   fi
   dans_session busctl --user list --no-legend 2>/dev/null | grep -i -e mirivue -e FileManager1 | cut -c1-160
