@@ -40,16 +40,61 @@ def directory_snapshot(folder, cancelled=lambda: False):
     return result
 
 
+def directory_snapshot_delta(folder, baseline, paths, cancelled=lambda: False):
+    """Read only named children; invalidate if the hidden-file policy changed."""
+    from .file_visibility import hidden_names, local_is_hidden
+    from stat import S_ISDIR
+    if baseline is None:
+        return directory_snapshot(folder, cancelled)
+    marker = Path(folder) / '.hidden'
+    names = hidden_names(folder)
+
+    def signature(path):
+        try:
+            info = entry_stat(path)
+        except FileNotFoundError:
+            return None
+        return (S_ISDIR(info.st_mode), info.st_mtime_ns, info.st_size,
+                local_is_hidden(path, names))
+
+    try:
+        if signature(marker) != baseline.get(marker):
+            return directory_snapshot(folder, cancelled)
+        updated = dict(baseline)
+        for path in paths:
+            if cancelled():
+                raise InterruptedError()
+            value = signature(path)
+            if value is None:
+                updated.pop(path, None)
+            else:
+                updated[path] = value
+        # A concurrent .hidden replacement can change visibility for any row.
+        if signature(marker) != baseline.get(marker):
+            return directory_snapshot(folder, cancelled)
+        return updated
+    except InterruptedError:
+        raise
+    except OSError:
+        return directory_snapshot(folder, cancelled)
+
+
 class DirectorySnapshotWorker(QThread):
-    def __init__(self, folders):
+    def __init__(self, folders, deltas=None):
         super().__init__()
-        self.folders = tuple(folders)
+        self.folders = dict(folders)
+        self.deltas = dict(deltas or {})
         self.snapshots = {}
 
     def run(self):
         try:
             for folder in self.folders:
                 if self.isInterruptionRequested(): return
-                self.snapshots[folder] = directory_snapshot(folder, self.isInterruptionRequested)
+                paths = self.deltas.get(folder)
+                if paths is None:
+                    self.snapshots[folder] = directory_snapshot(folder, self.isInterruptionRequested)
+                else:
+                    self.snapshots[folder] = directory_snapshot_delta(
+                        folder, self.folders[folder], paths, self.isInterruptionRequested)
         except InterruptedError:
             return

@@ -617,8 +617,16 @@ class PaneMixin:
                             pane.pending_transfer_selection = (self.folder, names)
                     self.scan()
                 else:
+                    from .inventory_delta import local_delta_paths
                     self.watch_visible_directories()
-                    self.visible_timer.start()
+                    folder = Path(self.folder).resolve()
+                    paths = local_delta_paths(self.folder, changes)
+                    # A symlinked directory may be represented by its real
+                    # path in the snapshot; never translate child identities.
+                    if folder != Path(self.folder):
+                        paths = None
+                    if paths is None or paths:
+                        self.queue_visible_folder_refresh(folder, paths)
             self.run_in_pane(pane, refresh)
 
     def apply_remote_inventory_delta(self, pane, changes):

@@ -27,5 +27,12 @@ les ajouts et suppressions sont traités sans réinitialiser le modèle, et un
 rafraîchissement de même identité conserve les indices et la sélection. Les
 cas ambigus, les changements de nom ou de visibilité et les données enrichies
 conservent le chemin de secours. Le transport des événements est drainé
-atomiquement pour tous les emplacements. L'application incrémentale locale et
-les mesures sur serveurs SMB/SFTP restent à réaliser et valider.
+atomiquement pour tous les emplacements. Les mesures sur serveurs SMB/SFTP restent à réaliser et valider.
+
+Troisième lot : les événements locaux indiquent les seuls chemins à
+réexaminer hors du fil graphique, une fois un inventaire de référence obtenu.
+Le recalcul des signatures conserve les liens cassés et les noms exacts ;
+un changement de .hidden ou une notification générique prévaut et déclenche
+l'inventaire complet du dossier concerné. Le QFileSystemWatcher de secours
+reste actif dans cette étape. Tests ciblés sur instantané et intégration
+graphique ajoutés ; validation native et mesures comparatives encore requises.

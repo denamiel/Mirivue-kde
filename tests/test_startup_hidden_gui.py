@@ -65,6 +65,41 @@ class TestStartupHidden(unittest.TestCase):
             self.assertFalse(w.stop.isEnabled())
             right.scanning = False
 
+    def test_local_delta_refresh_targets_only_notified_children(self):
+        from unittest.mock import patch
+        from mirivue.directory_listing import directory_snapshot, directory_snapshot_delta
+        from mirivue.ui_contract import _wait_native_contract
+        w = self.window
+        self.settle()
+        folder = self.folders[0].resolve()
+        w.watch_visible_directories()
+        w.visible_watcher.blockSignals(True)
+        w.inventory_timer.stop()
+        w.visible_timer.stop()
+        w._visible_delta_paths.clear()
+        baseline = directory_snapshot(folder)
+        self.assertIsNotNone(baseline)
+        w._visible_snapshots[folder] = baseline
+        path = folder / 'nouveau '
+        path.write_text('change')
+        from PySide6.QtCore import QUrl
+        from mirivue.inventory_delta import local_delta_paths
+        changes = [{'op': 'add', 'after': {'url': QUrl.fromLocalFile(str(path)).toString(),
+                                           'realName': path.name}}]
+        with patch('mirivue.directory_listing.directory_snapshot_delta',
+                   wraps=directory_snapshot_delta) as partial, patch(
+                   'mirivue.directory_listing.directory_snapshot', wraps=directory_snapshot) as full:
+            w.queue_visible_folder_refresh(folder, local_delta_paths(folder, changes))
+            _wait_native_contract(self.app, lambda: any(row.path == path for row in w.model.rows),
+                                  'detailed local notification not applied', 4000)
+            partial.assert_called_once()
+            full.assert_not_called()
+        w.queue_visible_folder_refresh(folder, {path})
+        w.queue_visible_folder_refresh(folder)
+        w.queue_visible_folder_refresh(folder, {path})
+        self.assertIsNone(w._visible_delta_paths[folder])
+        w.visible_timer.stop()
+
     def test_remote_delta_keeps_selection_and_other_rows(self):
         from PySide6.QtCore import QItemSelectionModel
         from mirivue.inventory_delta import remote_delta_row

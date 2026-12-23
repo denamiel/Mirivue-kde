@@ -274,3 +274,39 @@ class TestRemoteDeltaPlan(unittest.TestCase):
         self.assertIsNone(remote_delta_plan(self.folder, None, lookup))
         self.assertIsNone(remote_delta_plan(self.folder, [{'op': 'refresh', 'before': item, 'after': self.item('rename')}], lookup))
         self.assertIsNone(remote_delta_plan(self.folder, [{'op': 'add', 'after': item}], lookup))
+
+
+class TestLocalDeltaSnapshot(unittest.TestCase):
+    def test_exact_paths_and_targeted_snapshot(self):
+        from unittest.mock import patch
+        from PySide6.QtCore import QUrl
+        from mirivue.inventory_delta import local_delta_paths
+        from mirivue.directory_listing import directory_snapshot_delta
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            existing, added, broken = [folder / n for n in ('existing', 'nouveau ', 'broken')]
+            existing.write_text('foo')
+            baseline = {existing: (False, existing.stat().st_mtime_ns, 3, False)}
+            existing.unlink()
+            added.write_text('bar')
+            broken.symlink_to(folder / 'missing')
+            def item(path):
+                return {'url': QUrl.fromLocalFile(str(path)).toString(), 'realName': path.name}
+            events = [{'op': 'remove', 'before': item(existing)},
+                      {'op': 'add', 'after': item(added)},
+                      {'op': 'add', 'after': item(broken)}]
+            paths = local_delta_paths(folder, events)
+            self.assertEqual(paths, {existing, added, broken})
+            with patch('mirivue.directory_listing.directory_snapshot') as full:
+                updated = directory_snapshot_delta(folder, baseline, paths)
+                full.assert_not_called()
+            self.assertEqual(set(updated), {added, broken})
+            self.assertEqual(updated[added][2:], (3, False))
+            self.assertEqual(updated[broken][2], broken.lstat().st_size)
+            self.assertEqual(set(baseline), {existing})
+            self.assertIsNone(local_delta_paths(folder, events + [{'op': 'add', 'after': item(folder / '.hidden')}]))
+            self.assertIsNone(local_delta_paths(folder, [{'op': 'add', 'after': item(folder.parent / 'elsewhere')}]))
+            (folder / '.hidden').write_text('nouveau \n')
+            with patch('mirivue.directory_listing.directory_snapshot', return_value={}) as full:
+                self.assertEqual(directory_snapshot_delta(folder, updated, paths), {})
+                full.assert_called_once()

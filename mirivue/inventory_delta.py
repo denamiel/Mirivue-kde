@@ -85,3 +85,29 @@ def remote_delta_plan(folder, entries, lookup):
                 and (previous.is_hidden, previous.is_dir) != (row.is_hidden, row.is_dir)):
             return None
     return {path: row for path, row in current.items() if row is not original[path]}
+
+
+def local_delta_paths(folder, entries):
+    """Extract exact local direct-child identities, or require reconciliation."""
+    from pathlib import Path
+    if entries is None or len(entries) > 256:
+        return None
+    root = Path(folder)
+    paths = set()
+    try:
+        for event in entries:
+            keys = {'add': ('after',), 'remove': ('before',),
+                    'refresh': ('before', 'after')}[event['op']]
+            for key in keys:
+                item = event[key]
+                url = QUrl(item['url'])
+                if not url.isValid() or not url.isLocalFile() or url.hasQuery() or url.hasFragment():
+                    return None
+                path = Path(url.toLocalFile())
+                if (path.parent != root or path.name != item['realName']
+                        or path.name in ('', '.', '..', '.hidden')):
+                    return None
+                paths.add(path)
+    except (ValueError, KeyError, TypeError):
+        return None
+    return paths

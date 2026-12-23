@@ -1248,12 +1248,13 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         self.visible_timer = QTimer(self)
         self.visible_timer.setSingleShot(True)
         self.visible_timer.setInterval(350)
-        self.visible_timer.timeout.connect(self.sync_visible_directories)
-        self.visible_watcher.directoryChanged.connect(lambda *_: self.visible_timer.start())
+        self.visible_timer.timeout.connect(lambda: self.sync_visible_directories(only_dirty=True))
+        self.visible_watcher.directoryChanged.connect(self.queue_visible_folder_refresh)
         self.inventory_timer = QTimer(self)
         self.inventory_timer.timeout.connect(self.check_inventory_changes)
         self.inventory_timer.start(400)
         self._visible_snapshots = {}
+        self._visible_delta_paths = {}
         self._visible_workers = []
         self.table.setSortingEnabled(True)
         self.table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
@@ -5389,9 +5390,27 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
     def visible_folder_snapshot(self, folder):
         return getattr(self, '_directory_inventory', {}).get(Path(folder))
 
-    def sync_visible_directories(self):
+    def queue_visible_folder_refresh(self, folder, paths=None):
+        """A generic notification dominates the detailed paths for that folder."""
+        folder = Path(folder)
+        pending = self._visible_delta_paths
+        if folder not in pending:
+            pending[folder] = None if paths is None else set(paths)
+        elif paths is None:
+            pending[folder] = None
+        elif pending[folder] is not None:
+            pending[folder].update(paths)
+            if len(pending[folder]) > 4096:
+                pending[folder] = None
+        self.visible_timer.start()
+
+    def sync_visible_directories(self, only_dirty=False):
         if self.closing:
             return
+        if not only_dirty:
+            # Explicit synchronization (e.g. after a transfer) covers all
+            # visible folders, even if a narrower watcher event is queued.
+            self._visible_delta_paths.update((folder, None) for folder in self._visible_snapshots)
         if getattr(self, '_directory_snapshot_worker', None) is not None:
             self._directory_snapshot_pending = True
             return
@@ -5399,7 +5418,12 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
             self.visible_timer.start()
             return
         from .directory_listing import DirectorySnapshotWorker
-        worker = DirectorySnapshotWorker(self._visible_snapshots)
+        pending, self._visible_delta_paths = self._visible_delta_paths, {}
+        folders = {folder: baseline for folder, baseline in self._visible_snapshots.items()
+                   if not pending or folder in pending}
+        if not folders:
+            return
+        worker = DirectorySnapshotWorker(folders, pending)
         self._directory_snapshot_worker = worker
         def finished():
             self._directory_snapshot_worker = None
@@ -5417,6 +5441,7 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         if self.closing:
             return
         if any((p.scanning for p in getattr(self, tr('panes'), []))) or self.move_worker is not None or getattr(self, tr('_metadata_worker'), None):
+            self._visible_delta_paths.update((folder, None) for folder in self._visible_snapshots)
             self.visible_timer.start()
             return
         changed = set()
@@ -5465,7 +5490,7 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
 
     def inspect_visible_entries(self, paths, finished_callback=None, show_progress=False, read_metadata=True):
         tr('Read only direct children that changed; metadata probes are explicit except after deliberate file operations.')
-        changed = {Path(path) for path in paths if Path(path).exists()}
+        changed = {Path(path) for path in paths if Path(path).exists() or Path(path).is_symlink()}
         if not changed:
             return
         worker = ChangedEntriesWorker(changed, read_metadata=read_metadata)
