@@ -7,10 +7,215 @@
 #include <QUrl>
 #include <KCoreDirLister>
 #include <KIO/Job>
+#include <KIO/ListJob>
+#include <QFile>
+#include <QTextStream>
+#include <QSet>
+#include <fcntl.h>
+
+#include <QSocketNotifier>
+#include <QHash>
+#include <QTimer>
+#include <QFileSystemWatcher>
+#include <unistd.h>
+
+static QJsonObject serializeItem(const KFileItem &item)
+{
+    const auto entry = item.entry();
+    return QJsonObject{
+        {"name", item.text()}, {"realName", item.name()}, {"url", item.url().toString()},
+        {"hidden", item.isHidden()}, {"directory", item.isDir()},
+        {"size", static_cast<qint64>(item.size())},
+        {"modified", static_cast<qint64>(entry.numberValue(KIO::UDSEntry::UDS_MODIFICATION_TIME))},
+        {"accessed", static_cast<qint64>(entry.numberValue(KIO::UDSEntry::UDS_ACCESS_TIME))},
+        {"localPath", entry.stringValue(KIO::UDSEntry::UDS_LOCAL_PATH)},
+        {"originalPath", entry.stringValue(KIO::UDSEntry::UDS_EXTRA)},
+        {"deleted", entry.stringValue(KIO::UDSEntry::UDS_EXTRA + 1)},
+        {"mime", entry.stringValue(KIO::UDSEntry::UDS_MIME_TYPE)}
+    };
+}
+
+static FILE *protocol = stdout;
+
+static void sendEvent(const QString &id, const QString &event, const QJsonArray &entries = {}, const QString &error = {})
+{
+    const QJsonObject message{{"id", id}, {"event", event}, {"entries", entries}, {"error", error}};
+    const auto bytes = QJsonDocument(message).toJson(QJsonDocument::Compact);
+    fprintf(protocol, "%s\n", bytes.constData());
+    fflush(protocol);
+}
+
+// One process shares the KIO cache and workers. A request remains subscribed
+// after completion only when its pane needs directory notifications.
+class Inventory : public QObject
+{
+    QHash<QString, KCoreDirLister *> active;
+
+    QHash<QString, KIO::ListJob *> snapshots;
+
+    void release(const QString &id)
+    {
+        if (auto *job = snapshots.take(id)) {
+            job->disconnect(this);
+            job->kill();
+        }
+        if (auto *lister = active.take(id)) {
+            lister->disconnect(this);
+            lister->deleteLater();
+        }
+    }
+
+    // A cached completed() can precede a pending update shared with a
+    // different lister. Read an independent, streaming snapshot in this case.
+    void snapshot(const QString &id, const QUrl &url)
+    {
+        auto *job = KIO::listDir(url, KIO::HideProgressInfo, KIO::ListJob::ListFlag::IncludeHidden);
+        snapshots.insert(id, job);
+        QSet<QString> hidden;
+        if (url.isLocalFile()) {
+            QFile file(QDir(url.toLocalFile()).filePath(".hidden"));
+            if (QFileInfo(file).isFile() && file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                QTextStream lines(&file);
+                while (!lines.atEnd()) hidden.insert(lines.readLine());
+            }
+        }
+        connect(job, &KIO::ListJob::entries, this, [=](KIO::Job *, const KIO::UDSEntryList &entries) {
+            QJsonArray batch;
+            for (const auto &entry : entries) {
+                const auto name = entry.stringValue(KIO::UDSEntry::UDS_NAME);
+                if (name.isEmpty() || name == "." || name == "..") continue;
+                auto row = serializeItem(KFileItem(entry, job->url(), url.isLocalFile(), true));
+                if (hidden.contains(name)) row.insert("hidden", true);
+                batch.append(row);
+                if (batch.size() == 256) {
+                    sendEvent(id, "items", batch);
+                    batch = {};
+                }
+            }
+            if (!batch.isEmpty()) sendEvent(id, "items", batch);
+        });
+        connect(job, &KJob::result, this, [=](KJob *) {
+            snapshots.remove(id);
+            if (job->error()) {
+                sendEvent(id, "error", {}, job->errorString());
+                release(id);
+            } else {
+                sendEvent(id, "done");
+            }
+        });
+    }
+
+public:
+    void request(const QJsonObject &message)
+    {
+        const auto id = message.value("id").toString();
+        release(id);
+        if (message.value("cancel").toBool()) return;
+        const auto url = mirivueLocationUrl(message.value("url").toString());
+        if (!url.isValid() || url.scheme().isEmpty()) {
+            sendEvent(id, "error", {}, "Invalid URL");
+            return;
+        }
+        const bool watch = message.value("watch").toBool();
+        // An in-use URL can report a cached completion *before* KIO
+        // reconciles its contents, even with Reload.
+        bool shared = false;
+        for (auto *other : active) {
+            if (other->url().matches(url, QUrl::StripTrailingSlash)) shared = true;
+        }
+        if (shared && !watch) {
+            snapshot(id, url);
+            return;
+        }
+        auto *lister = new KCoreDirLister(this);
+        active.insert(id, lister);
+        lister->setAutoErrorHandlingEnabled(false);
+        lister->setAutoUpdate(watch);
+        lister->setShowHiddenFiles(true);
+        if (url.isLocalFile()) {
+            lister->setDelayedMimeTypes(true);
+            lister->setRequestMimeTypeWhileListing(false);
+        }
+        auto changed = [=] {
+            if (lister->property("listed").toBool()) sendEvent(id, "changed");
+        };
+        if (watch && url.isLocalFile()) {
+            // Cover the interval before the KDirWatch backend is armed.
+            auto *guard = new QFileSystemWatcher({url.toLocalFile()}, lister);
+            connect(guard, &QFileSystemWatcher::directoryChanged, lister, changed);
+            QTimer::singleShot(1500, guard, &QObject::deleteLater);
+        }
+        connect(lister, &KCoreDirLister::itemsDeleted, this, changed);
+        connect(lister, &KCoreDirLister::refreshItems, this, changed);
+        auto publish = [id](const KFileItemList &items) {
+            QJsonArray batch;
+            for (const auto &item : items) {
+                batch.append(serializeItem(item));
+                if (batch.size() == 256) {
+                    sendEvent(id, "items", batch);
+                    batch = {};
+                }
+            }
+            if (!batch.isEmpty()) sendEvent(id, "items", batch);
+        };
+        connect(lister, &KCoreDirLister::newItems, this, [=](const KFileItemList &items) {
+            if (lister->property("listed").toBool()) changed();
+            else if (!shared) publish(items);
+        });
+        connect(lister, qOverload<>(&KCoreDirLister::completed), this, [=] {
+            QTimer::singleShot(0, lister, [=] {
+                if (active.value(id) != lister || !lister->isFinished() || lister->property("listed").toBool()) return;
+                lister->setProperty("listed", true);
+                if (shared) {
+                    snapshot(id, url);
+                    return;
+                }
+                sendEvent(id, "done");
+                if (!watch) release(id);
+            });
+        });
+        auto fail = [=](const QString &reason) {
+            sendEvent(id, "error", {}, reason);
+            release(id);
+        };
+        connect(lister, &KCoreDirLister::jobError, this, [=](KIO::Job *job) { fail(job->errorString()); });
+        connect(lister, qOverload<>(&KCoreDirLister::canceled), this, [=] { fail("Listing cancelled"); });
+        if (!lister->openUrl(url, KCoreDirLister::Reload) && active.contains(id)) fail("Cannot open URL");
+    }
+};
+
+static int serve(QCoreApplication &app)
+{
+    // KIO jobs release a QEventLoopLocker on completion. Only stdin EOF
+    // should terminate the service, including between unobserved searches.
+    QCoreApplication::setQuitLockEnabled(false);
+    Inventory inventory;
+    QByteArray input;
+    QSocketNotifier notifier(STDIN_FILENO, QSocketNotifier::Read);
+    QObject::connect(&notifier, &QSocketNotifier::activated, [&] {
+        char buffer[8192];
+        const auto n = read(STDIN_FILENO, buffer, sizeof(buffer));
+        if (n <= 0) { app.quit(); return; }
+        input.append(buffer, n);
+        while (true) {
+            const auto end = input.indexOf('\n');
+            if (end < 0) break;
+            inventory.request(QJsonDocument::fromJson(input.left(end)).object());
+            input.remove(0, end + 1);
+        }
+    });
+    return app.exec();
+}
 
 int main(int argc, char **argv)
 {
+    // Keep plugin diagnostics out of the protocol, including during startup.
+    if (argc == 2 && QByteArray(argv[1]) == "--serve") {
+        const int fd = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3);
+        if (fd < 0 || !(protocol = fdopen(fd, "w")) || dup2(STDERR_FILENO, STDOUT_FILENO) < 0) return 2;
+    }
     QCoreApplication app(argc, argv);
+    if (argc == 2 && QByteArray(argv[1]) == "--serve") return serve(app);
     if (argc != 2) { qCritical("usage: mirivue-kio-list URI"); return 2; }
     // Absolute paths and complete URLs are parsed exactly (C1).
     const QUrl url = mirivueLocationUrl(QString::fromLocal8Bit(argv[1]));
@@ -40,18 +245,7 @@ int main(int argc, char **argv)
     };
     QObject::connect(&lister, &KCoreDirLister::newItems, [&](const KFileItemList &items) {
         for (const KFileItem &item : items) {
-            const auto entry = item.entry();
-            entries.append(QJsonObject{
-                {"name", item.text()}, {"realName", item.name()}, {"url", item.url().toString()},
-                {"hidden", item.isHidden()}, {"directory", item.isDir()},
-                {"size", static_cast<qint64>(item.size())},
-                {"modified", static_cast<qint64>(entry.numberValue(KIO::UDSEntry::UDS_MODIFICATION_TIME))},
-                {"accessed", static_cast<qint64>(entry.numberValue(KIO::UDSEntry::UDS_ACCESS_TIME))},
-                {"localPath", entry.stringValue(KIO::UDSEntry::UDS_LOCAL_PATH)},
-                {"originalPath", entry.stringValue(KIO::UDSEntry::UDS_EXTRA)},
-                {"deleted", entry.stringValue(KIO::UDSEntry::UDS_EXTRA + 1)},
-                {"mime", entry.stringValue(KIO::UDSEntry::UDS_MIME_TYPE)}
-            });
+            entries.append(serializeItem(item));
         }
     });
     QObject::connect(&lister, qOverload<>(&KCoreDirLister::completed), [&] { finish({}); });

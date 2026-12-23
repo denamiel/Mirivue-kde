@@ -104,6 +104,7 @@ def check_native_places(window, application):
         check_path_positions()
         first, second = window.panes
         window.activate_pane(first)
+        initial_second = second.hidden_state
         window.hidden.setChecked(not first.hidden_state)
         application.processEvents()
         if first.native_navigator.shows_hidden_folders() != first.hidden_state:
@@ -114,6 +115,19 @@ def check_native_places(window, application):
         application.processEvents()
         if second.native_navigator.shows_hidden_folders() != second.hidden_state:
             raise RuntimeError('l’activation du second panneau perd son réglage des dossiers cachés')
+        from pathlib import Path
+        target = Path(temporary.name) / 'navigation'
+        target.mkdir()
+        (target / '.secret').touch()
+        (target / 'visible').touch()
+        window.navigate(str(target))
+        _wait_native_contract(application, lambda: not window.scanning and window.folder == str(target),
+                              'le chargement du second panneau reste en attente', 8000)
+        expected = {'visible', '.secret'} if initial_second else {'visible'}
+        if (second.native_navigator.shows_hidden_folders() != initial_second
+                or window.hidden_action.isChecked() != initial_second
+                or {r.path.name for r in second.model.rows} != expected):
+            raise RuntimeError('la navigation a propagé la visibilité de l’autre panneau')
         window.set_split_view(False, navigate_new=False)
         application.processEvents()
         check_path_positions()

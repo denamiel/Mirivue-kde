@@ -33,7 +33,8 @@ Cette matrice décrit la RC194, limitée aux corrections autorisées. Les autres
 | Session de plus de 100 onglets | identique | `session_state.py:37–82` | `dolphintabwidget.cpp:92–107` | `test_rc181_freeze` : 100/101, deux restaurations/sauvegardes ; état complet comparé |
 | Session de la dernière fenêtre fermée | identique | `session_state.py:13–35` | `main.cpp:249–255` | Même principe ; documenter et tester concurrence, sans prétendre restaurer toutes les fenêtres |
 | Sauvegarde de session lors d'un arrêt brutal | écart à corriger | `app.py:5722` | `main.cpp:274` active l'autosauvegarde | Écart de garantie à résoudre ou limiter explicitement ; ne pas ajouter une refonte multi-fenêtre |
-| Styles communs : mode, cachés, miniatures, zoom | identique | `view_policy.py:11–13`, `:29–45`, `:64–77`, `:91` et suite | `settings/dolphin_generalsettings.kcfg:90–93`, `views/viewproperties.cpp:159–230` | Tests navigation ; anciens styles conservés mais ignorés en mode commun |
+| Fichiers cachés en style commun | divergence volontaire | `view_policy.py`, `model_inventory.py` | `DolphinView::applyViewProperties` | Chaque panneau existant conserve sa visibilité en navigation. La préférence commune initialise les nouveaux panneaux. |
+| Styles communs : mode, miniatures, zoom | identique | `view_policy.py:11–13`, `:29–45`, `:64–77`, `:91` et suite | `settings/dolphin_generalsettings.kcfg:90–93`, `views/viewproperties.cpp:159–230` | Tests navigation ; anciens styles conservés mais ignorés en mode commun |
 | Styles particuliers Corbeille/Récents/Téléchargements | identique | `view_policy.py:16–45` | `views/viewproperties.cpp:171–219`, `:263` et suite | Code/tests des styles ; protocoles réseau à vérifier |
 | Fichiers cachés : point initial et `.hidden` | identique | `file_visibility.py:12–51`, `native/kio-list.cpp:38–39` | `kitemviews/kfileitemmodel.cpp:2389–2397` ; lecture dans KCoreDirLister | Essais réels .hidden ; illisible seulement simulé |
 | Cachés en dernier, dossiers en premier | identique | `app.py:824–831` | `kitemviews/kfileitemmodel.cpp:2389–2408` | Tests deux sens ; option taille/comptage des dossiers à compléter |
@@ -231,3 +232,12 @@ le pilotage de QToolButton/KHamburgerMenu sous Qt 6.11 et privilégie un bus pri
 Unix, comme le transport d’une session Linux. Cela ne change ni les réglages,
 ni le menu, ni le routage D-Bus de l’application. Les quatre échecs du journal
 Fedora ne deviennent pas automatiquement quatre parcours validés sur Fedora.
+
+
+## Sous-dossiers du fil d’Ariane en 1.2.0
+
+Le menu natif de KUrlNavigator suit Dolphin et le filtrage de KIO::listDir.
+Le menu de secours applique aussi les noms locaux de .hidden. Un dossier
+mentionné dans ce fichier peut donc rester proposé dans le menu natif alors
+que le panneau et le menu de secours le masquent. Le choix de visibilité
+reste propre au panneau dans les deux cas.

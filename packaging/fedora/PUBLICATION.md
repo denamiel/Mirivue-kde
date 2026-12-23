@@ -2,8 +2,10 @@
 
 ## Références de version
 
-Version préparée : **1.0.8**. Dans la recette :
-`Version: 1.0.8` et `Release: 1%{?dist}`.
+Version stable préparée : **1.2.0**. Dans la recette :
+`Version: 1.2.0` et `Release: 1%{?dist}`. Les deux plans automatiques
+refusent toujours les préversions, même si un seul marqueur reste en développement.
+La RC2 a été distribuée séparément dans COPR Mirivue-kde-testing.
 Les révisions précédentes `0.196.beta1.1` et `0.196.beta1.2` sont historiques.
 Historiquement, la révision 3 a ajouté les guides corrigés sous `/usr/share/doc/mirivue-kde/`
 et permet leur distribution par une mise à jour DNF.

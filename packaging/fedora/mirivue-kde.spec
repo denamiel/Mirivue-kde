@@ -1,17 +1,17 @@
 # SPDX-FileCopyrightText: 2026 Mirivue contributors
 # SPDX-License-Identifier: MIT
 Name: mirivue-kde
-Version: 1.0.8
+Version: 1.2.0
 Release: 1%{?dist}
 Summary: Gestionnaire de fichiers multimedia pour KDE Plasma
 License: GPL-3.0-or-later AND GPL-2.0-or-later AND MIT AND BSD-2-Clause AND CC0-1.0
-Source0: Mirivue-1.0.8-KDE.tar.gz
+Source0: Mirivue-1.2.0-KDE.tar.gz
 Source1: valider-appstream.py
 Source2: LICENSE-KIT.txt
 ExclusiveArch: x86_64 aarch64
 BuildRequires: gcc-c++, cmake, ninja-build, extra-cmake-modules, appstream, desktop-file-utils
 BuildRequires: qt6-qtbase-devel
-BuildRequires: kf6-kio-devel, kf6-kcolorscheme-devel, kf6-knewstuff-devel
+BuildRequires: kf6-kio-devel >= 6.21, kf6-kcolorscheme-devel, kf6-knewstuff-devel
 BuildRequires: kf6-kwindowsystem-devel, kf6-kguiaddons-devel
 BuildRequires: kf6-kwidgetsaddons-devel, kf6-ktextwidgets-devel, kf6-ki18n-devel
 BuildRequires: kf6-kconfig-devel, kf6-kcoreaddons-devel, kf6-kiconthemes-devel
@@ -28,16 +28,16 @@ Requires: gstreamer1-plugins-good
 Requires: /usr/bin/ffmpeg, /usr/bin/ffprobe
 Requires: mediainfo, ark, 7zip, unar, perl-Image-ExifTool
 Requires: /usr/bin/mkvpropedit, /usr/bin/mkvextract
-Requires: kf6-kio, kdialog, appstream
-Recommends: konsole
+Requires: kf6-kio >= 6.21, kdialog, appstream
+Recommends: konsole, kio-extras
 %global debug_package %{nil}
 %global __brp_python_bytecompile %{nil}
 
 %description
-Mirivue KDE 1.0.8 avec assistants KIO et moteur de vue natif compiles.
+Mirivue KDE 1.2.0 avec assistants KIO et moteur de vue natif compiles.
 
 %prep
-%setup -q -n Mirivue-1.0.8-KDE
+%setup -q -n Mirivue-1.2.0-KDE
 # Le lanceur doit aussi trouver GStreamer dans le repertoire lib64 de Fedora.
 sed -i 's|/usr/lib/qt6/plugins/multimedia/libgstreamermediaplugin.so|%{_libdir}/qt6/plugins/multimedia/libgstreamermediaplugin.so|' Lancer.sh
 
@@ -102,9 +102,11 @@ appstreamcli validate --no-net packaging/org.pdenams.Mirivue.Qt.metainfo.xml
 appstreamcli validate --no-net packaging/mirivue-local.xml
 desktop-file-validate %{buildroot}%{_datadir}/applications/org.pdenams.Mirivue.Qt.desktop
 python3 -m compileall -q mirivue
-for helper in mirivue-kio-service mirivue-kio-list; do
- test -x build/$helper
- ! ldd build/$helper | grep -q 'not found'
+for helper in mirivue-kio-service mirivue-kio-list libmirivue-dolphin-view.so libmirivue-kio-places-widget.so libmirivue-item-presentation.so; do
+ file="%{buildroot}%{_libdir}/mirivue-kde/tools/$helper"
+ test -x "$file" || exit 1
+ deps=$(LC_ALL=C ldd "$file") || exit 1
+ if echo "$deps" | grep 'not found'; then exit 1; fi
 done
 
 %files
@@ -120,6 +122,13 @@ done
 %{_datadir}/swcatalog/xml/mirivue-local.xml
 
 %changelog
+* Wed Dec 23 2026 Mirivue contributors - 1.2.0-1
+- Fix Edit menu selection, incorporate the RC1 and RC2 improvements.
+
+* Thu Dec 17 2026 Mirivue contributors - 1.2.0-0.2.rc2
+- Restore local watches after navigation and sanitize saved URLs.
+- Independent hidden files, progressive KIO inventory and native library checks.
+
 * Wed Dec 09 2026 Mirivue contributors - 1.0.8-1
 - Ignore user-installed Python packages at launch to prevent Qt library conflicts.
 

@@ -9,6 +9,79 @@ import test_dolphin_parity_gui as parity
 
 
 class TestStartupHidden(unittest.TestCase):
+    def test_local_leaf_rearms_after_navigation_and_service_restart(self):
+        from mirivue.ui_contract import _wait_native_contract
+        from mirivue.inventory import inventory
+        w = self.window
+        for recursive, folder in zip((True, False), self.folders[1:3]):
+            w.recursive.setChecked(recursive)
+            w.navigate(str(folder))
+            self.settle()
+            def watched():
+                return str(folder.resolve()) in w.visible_watcher.directories()
+            _wait_native_contract(self.app, watched, 'missing local watch')
+            if not recursive:
+                process = inventory.process
+                self.assertIsNotNone(process)
+                process.kill()
+                _wait_native_contract(self.app, lambda: inventory.process not in (None, process)
+                                      and not w.scanning and watched(), 'missing watch after restart', 8000)
+            path = folder / 'external.txt'
+            path.touch()
+            _wait_native_contract(self.app, lambda: path in [r.path for r in w.model.rows],
+                                  'external file not listed', 3000)
+
+    def test_saved_locations_exclude_passwords(self):
+        from unittest.mock import patch
+        w = self.window
+        url = 'sftp://alice:testSecret@host:2222/a%2Fb'
+        self.settings.setValue('view/remember-per-folder', True)
+        with patch.object(w, 'scan'):
+            w.navigate(url)
+            w.remember_folder_display(url, 'hidden', True)
+            w.change_view(0)
+            w.save_tab_session()
+        self.assertEqual(w.folder, url)
+        self.assertEqual(self.settings.value('folder'), 'sftp://alice@host:2222/a%2Fb')
+        for key in self.settings.allKeys():
+            self.assertNotIn('testSecret', str(self.settings.value(key)), key)
+
+    def test_inactive_remote_refresh_preserves_active_controls(self):
+        from threading import Event
+        from unittest.mock import patch
+        w = self.window
+        w.set_split_view(True)
+        self.settle()
+        left, right = w.panes
+        w.activate_pane(left)
+        right.folder = 'sftp://example.invalid/test'
+        right.inventory_changed = Event()
+        right.inventory_changed.set()
+        with patch.object(w, 'start_runtime_worker'):
+            w.check_inventory_changes()
+            self.assertIs(w.bound_pane, left)
+            self.assertTrue(right.scanning)
+            self.assertTrue(w.refresh.isEnabled())
+            self.assertFalse(w.stop.isEnabled())
+            right.scanning = False
+
+    def test_late_metadata_survives_hide_and_reveal(self):
+        from mirivue.metadata import fingerprint
+        from unittest.mock import patch
+        w = self.window
+        path = self.folders[1] / '.film.mkv'
+        path.touch()
+        w.navigate(str(path.parent))
+        self.settle()
+        with patch.object(w, 'start_duration_lookup'):
+            w.hidden_action.trigger()
+            w.hidden_action.trigger()
+            w.apply_quick_metadata(path, fingerprint(path), {'duration': 42})
+            self.assertNotIn(path, [row.path for row in w.model.rows])
+            w.hidden_action.trigger()
+            row = next(row for row in w.model.rows if row.path == path)
+            self.assertEqual(row.sort_values[2], 42)
+
     setUpClass = classmethod(parity.TestDolphinParity.setUpClass.__func__)
     setUp = parity.TestDolphinParity.setUp
     tearDown = parity.TestDolphinParity.tearDown
@@ -96,6 +169,9 @@ class TestStartupHidden(unittest.TestCase):
 
     def test_reactivating_an_existing_window_preserves_visibility(self):
         self.saved_visible_hidden()
+        # The fixture changed on disk after the first inventory.
+        self.window.scan()
+        self.settle()
         self.window.hidden.setChecked(True)
         self.settle()
         self.window.hide()
@@ -143,6 +219,180 @@ class TestStartupHidden(unittest.TestCase):
         self.settle()
         self.assertTrue(window.hidden.isChecked())
         self.assertIn('.secret', [r.path.name for r in window.model.rows])
+
+    def test_split_navigation_keeps_hidden_visibility_independent(self):
+        for folder in self.folders:
+            (folder / '.secret').write_text('hidden')
+        window = self.window
+        window.set_split_view(True, navigate_new=False)
+        left, right = window.panes
+        window.run_in_pane(right, window.navigate, str(self.folders[1]))
+        self.settle()
+        window.activate_pane(left)
+        window.hidden_action.trigger()
+        self.settle()
+        window.activate_pane(right)
+        window.navigate(str(self.folders[2]))
+        self.settle()
+        self.assert_hidden(right)
+        self.assertFalse(window.hidden_action.isChecked())
+        window.activate_pane(left)
+        window.navigate(str(self.folders[3]))
+        self.settle()
+        self.assertTrue(window.hidden_action.isChecked())
+        self.assertIn('.secret', [row.path.name for row in left.model.rows])
+
+    def test_explicit_choice_applies_to_new_tabs_and_splits(self):
+        self.saved_visible_hidden()
+        w = self.new_window()
+        w.prepare_startup_browsing(str(self.folders[0]))
+        w.start_browsing()
+        self.settle()
+        w.hidden_action.trigger()
+        w.set_split_view(True)
+        self.settle()
+        for pane in w.panes:
+            self.assertIn('.secret', [r.path.name for r in pane.model.rows])
+        w.open_new_tab(str(self.folders[1]))
+        self.settle()
+        self.assertIn('.secret', [r.path.name for r in w.model.rows])
+
+    def test_hide_in_same_directory_and_navigate_other_side(self):
+        self.saved_visible_hidden(enabled=False)
+        w = self.new_window()
+        w.prepare_startup_browsing(str(self.folders[0]))
+        w.start_browsing()
+        self.settle()
+        w.set_split_view(True)
+        self.settle()
+        first, second = w.panes
+        w.activate_pane(first)
+        w.hidden_action.trigger()
+        self.assert_hidden(first)
+        w.activate_pane(second)
+        w.navigate(str(self.folders[1]))
+        self.settle()
+        self.assertTrue(w.hidden.isChecked())
+        self.assertIn('.secret', [r.path.name for r in second.model.rows])
+        self.assert_hidden(first)
+
+    def test_toggle_while_loading_uses_latest_choice_without_relisting(self):
+        from threading import Event
+        from unittest.mock import patch
+        from mirivue.platform_services import services
+        w = self.window
+        folder = self.folders[1]
+        (folder / '.secret').touch()
+        ready, release = Event(), Event()
+        batches = services.inventory_batches
+
+        def delayed(*args):
+            ready.set()
+            release.wait(5)
+            yield from batches(*args)
+
+        with patch.object(services, 'inventory_batches', side_effect=delayed) as calls:
+            w.navigate(str(folder))
+            try:
+                self.assertTrue(ready.wait(3))
+                w.hidden_action.trigger()
+            finally:
+                release.set()
+            self.settle()
+            self.assertIn('.secret', [r.path.name for r in w.model.rows])
+            w.hidden_action.trigger()
+            self.assert_hidden(w.bound_pane)
+            w.hidden_action.trigger()
+            self.assertEqual([r.path.name for r in w.model.rows].count('.secret'), 1)
+            self.assertEqual(calls.call_count, 1)
+
+    def test_hidden_media_cache_is_only_read_after_reveal(self):
+        from unittest.mock import patch
+        from threading import Event
+        w = self.window
+        folder = self.folders[1]
+        (folder / '.film.mkv').touch()
+        seen = Event()
+        with patch('mirivue.metadata.cached_video', side_effect=lambda *a, **k: seen.set()), \
+                patch('mirivue.metadata.cached_quick_metadata', return_value={}):
+            w.navigate(str(folder))
+            self.settle()
+            self.assertFalse(seen.is_set())
+            w.hidden_action.trigger()
+            self.assertTrue(seen.wait(3))
+            self.assertIn('.film.mkv', [r.path.name for r in w.model.rows])
+
+    def test_background_bind_does_not_change_tree_filter(self):
+        from unittest.mock import patch
+        w = self.window
+        w.set_split_view(True)
+        self.settle()
+        left, right = w.panes
+        w.activate_pane(left)
+        w.hidden_action.trigger()
+        with patch.object(w, 'apply_hidden_filter') as update:
+            w.run_in_pane_silent(right, lambda: self.assertFalse(w.hidden.isChecked()))
+            update.assert_not_called()
+        self.assertTrue(w.hidden.isChecked())
+
+    def test_scope_keeps_explicit_folder_exceptions(self):
+        w = self.window
+        self.settings.setValue('view/remember-per-folder', True)
+        w.hidden_action.trigger()
+        w.navigate(str(self.folders[1]))
+        self.settle()
+        self.assertFalse(w.hidden.isChecked())
+        w.navigate(str(self.folders[0]))
+        self.settle()
+        self.assertTrue(w.hidden.isChecked())
+        self.settings.setValue('view/remember-per-folder', False)
+        w.restore_visibility_scope()
+        self.assertFalse(w.hidden.isChecked())
+
+    def test_toggle_between_remote_batches_filters_both_batches(self):
+        from unittest.mock import patch
+        from threading import Event
+        from mirivue.platform_services import services
+        w = self.window
+        release = Event()
+
+        def batches(location, cancelled, changed):
+            for name in ('first', 'second'):
+                yield [dict(name=name, url=location + '/' + name, hidden=True),
+                       dict(name=name + '.txt', url=location + '/' + name + '.txt', hidden=False)]
+                if name == 'first':
+                    release.wait(5)
+
+        with patch.object(services, 'inventory_batches', side_effect=batches) as calls:
+            w.navigate('smb://example.invalid/share')
+            try:
+                from mirivue.ui_contract import _wait_native_contract
+                _wait_native_contract(self.app, lambda: len(w.model.rows) == 1, 'premier lot absent')
+                self.assertTrue(w.scanning)
+                w.hidden_action.trigger()
+            finally:
+                release.set()
+            self.settle()
+            self.assertEqual(len(w.model.rows), 4)
+            w.hidden_action.trigger()
+            self.assertEqual([r.values[0] for r in w.model.rows], ['first.txt', 'second.txt'])
+            self.assertEqual(calls.call_count, 1)
+
+    def test_deleted_hidden_entry_is_not_revealed_from_cache(self):
+        from mirivue.ui_contract import _wait_native_contract
+        w = self.window
+        folder = self.folders[1]
+        hidden = folder / '.secret'
+        hidden.touch()
+        w.navigate(str(folder))
+        self.settle()
+        self.assertIn(hidden, w.model.hidden_rows)
+        hidden.unlink()
+        w.watch_visible_directories()
+        w.sync_visible_directories()
+        _wait_native_contract(self.app, lambda: hidden not in w.model.hidden_rows, 'entrée obsolète')
+        w.hidden_action.trigger()
+        self.assertNotIn(hidden, [r.path for r in w.model.rows])
 
     def test_real_split_command_line_hides_both_initial_folders(self):
         self.saved_visible_hidden()

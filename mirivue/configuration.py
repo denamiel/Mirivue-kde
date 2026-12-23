@@ -1,4 +1,5 @@
 from .i18n import tr
+from .settings_privacy import saved_location
 tr('A single, Plasma-style configuration window for persistent Mirivue choices.')
 from pathlib import Path
 from .platform_services import services
@@ -541,7 +542,7 @@ class ConfigurationDialog(QDialog):
         s = w.settings
         s.setValue(tr('startup/location'), self.startup.currentData())
         if self.startup.currentData() == tr('path') and self.startup_path.currentData():
-            s.setValue(tr('startup/path'), self.startup_path.currentData())
+            s.setValue(tr('startup/path'), saved_location(self.startup_path.currentData()))
         w.startup_split_action.setChecked(self.start_split.isChecked())
         s.setValue(tr('startup/allow_multiple_instances'), not self.single_instance.isChecked())
         s.setValue(tr('window/close-to-tray'), self.close_to_tray.isChecked())
@@ -554,8 +555,10 @@ class ConfigurationDialog(QDialog):
             s.setValue('sorting/common-sort', [header.sortIndicatorSection(), header.sortIndicatorOrder().value])
             s.setValue('sorting/remember-per-folder', remember_sort)
             s.setValue('view/remember-per-folder', remember_sort)
-            if w.folder:
-                w.restore_folder_view(w.folder)
+            for tab in w._tabs:
+                for pane in tab.panes:
+                    w.run_in_pane_silent(pane, w.restore_visibility_scope)
+            w.apply_hidden_filter()
         w.set_sorting_options(self.sort_mode.currentData(), self.hidden_last.isChecked())
         s.setValue('tabs/open-after-last', self.tabs_after_last.isChecked())
         s.setValue('tabs/always-show-bar', self.always_show_tabs.isChecked())

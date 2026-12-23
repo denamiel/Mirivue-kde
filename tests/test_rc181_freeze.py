@@ -22,9 +22,14 @@ class FreezeTests(unittest.TestCase):
   from mirivue.panes import PaneMixin
   timer=QTimer();timer.start(10000)
   pane=NS(column_save_timer=timer,model=NS(pending_preliminary=[1],pending_resolved=[1]))
-  owner=NS(cancel_duration_lookups=lambda p:None)
+  released=[]
+  owner=NS(cancel_duration_lookups=lambda p:None,release_inventory=released.append)
   PaneMixin.retire_pane(owner,pane)
   self.assertFalse(timer.isActive())
+  self.assertEqual(released,[pane])
+  self.assertTrue(pane._closed)
+  self.assertEqual(pane.model.pending_preliminary,[])
+  self.assertEqual(pane.model.pending_resolved,[])
  def test_deleted_fallback_scroll_is_safe(self):
   from mirivue import panes
   reveal_breadcrumb_end = getattr(panes, 'reveal_breadcrumb_end', lambda scroll: scroll.horizontalScrollBar().setValue(scroll.horizontalScrollBar().maximum()))

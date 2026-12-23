@@ -14,6 +14,10 @@ def local_entries(folder, cancelled=lambda: False):
     if entries is None:
         if cancelled(): raise InterruptedError()
         raise OSError(f'Impossible de lire le dossier : {folder}')
+    yield from local_items(entries, cancelled)
+
+
+def local_items(entries, cancelled):
     for item in entries:
         if cancelled(): raise InterruptedError()
         url = QUrl(str(item.get('url', '')))

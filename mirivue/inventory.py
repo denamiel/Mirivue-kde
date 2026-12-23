@@ -1,0 +1,166 @@
+"""Multiplex cancellable listings and subscriptions over one KIO process."""
+import atexit
+import itertools
+import json
+import logging
+import queue
+import subprocess
+import threading
+import time
+
+
+class Inventory:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.ids = itertools.count()
+        self.process = None
+        self.requests = {}
+        self.watches = {}
+        self.failures = 0
+        self.retry_at = 0
+        self.started = 0
+
+    def retry_suspended(self):
+        with self.lock:
+            return self.failures >= 6 and self.process is None
+
+    def subscribed(self, changed):
+        with self.lock:
+            return changed in self.watches.values()
+
+    def _write(self, process, outbox):
+        # The GUI can retire a pane even while a remote worker is stalled.
+        # Neither the reader nor the UI waits for space in the input pipe.
+        try:
+            with process.stdin:
+                for message in iter(outbox.get, None):
+                    process.stdin.write(message)
+                    process.stdin.flush()
+        except OSError:
+            with self.lock:
+                if process is self.process:
+                    self._stop()
+
+    def _read(self, process):
+        try:
+            for line in process.stdout:
+                try:
+                    event = json.loads(line)
+                except (ValueError, RecursionError):
+                    # Never log raw worker output (it may contain credentials).
+                    logging.warning('Inventaire KIO : ligne non JSON ignorée')
+                    continue
+                if not isinstance(event, dict) or not isinstance(event.get('id'), str):
+                    continue
+                key = event['id']
+                kind = event.get('event')
+                if kind not in ('changed', 'done', 'error', 'items'):
+                    continue
+                if kind == 'items' and (not isinstance(event.get('entries'), list)
+                                        or not all(isinstance(row, dict) for row in event['entries'])):
+                    event = {'event': 'error', 'error': 'Lot KIO invalide'}
+                with self.lock:
+                    if process is not self.process:
+                        return
+                    if event['event'] == 'changed':
+                        if key in self.watches:
+                            self.watches[key].set()
+                    elif key in self.requests:
+                        self.requests[key].put(event)
+                    elif event['event'] == 'error' and key in self.watches:
+                        self.watches.pop(key).set()
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        finally:
+            with self.lock:
+                if process is self.process:
+                    self._stop()
+            process.stdout.close()
+            process.wait()
+
+    def _stop(self, failed=True):
+        process, self.process = self.process, None
+        if process:
+            if failed:
+                now = time.monotonic()
+                if now - self.started >= 60:
+                    self.failures = 0
+                self.failures = min(6, self.failures + 1)
+                self.retry_at = now + min(30, 2 ** (self.failures - 1))
+            process.kill()
+            self.outbox.put(None)
+        for inbox in self.requests.values():
+            inbox.put({'event': 'error', 'error': 'Service KIO interrompu'})
+        self.requests.clear()
+        for changed in self.watches.values():
+            changed.set()
+        self.watches.clear()
+
+    def close(self):
+        with self.lock:
+            self._stop(failed=False)
+
+    def _send(self, **message):
+        self.outbox.put((json.dumps(message) + '\n').encode())
+
+    def unsubscribe(self, changed):
+        with self.lock:
+            for key, flag in list(self.watches.items()):
+                if flag is changed:
+                    del self.watches[key]
+                    self._send(id=key, cancel=True)
+
+    def batches(self, tool, location, cancelled, changed=None):
+        """Called in a worker. Only the reader thread touches stdout."""
+        if cancelled():
+            return
+        inbox = queue.SimpleQueue()
+        # Sleep only in the requesting worker, never under the shared lock.
+        while not cancelled():
+            with self.lock:
+                if self.process is not None and self.process.poll() is not None:
+                    self._stop()
+                delay = self.retry_at - time.monotonic()
+                if delay <= 0:
+                    if self.process is None:
+                        self.process = subprocess.Popen([tool, '--serve'], stdin=subprocess.PIPE,
+                                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                        self.started = time.monotonic()
+                        self.outbox = queue.SimpleQueue()
+                        threading.Thread(target=self._write, args=(self.process, self.outbox), daemon=True).start()
+                        threading.Thread(target=self._read, args=(self.process,), daemon=True).start()
+                    key = str(next(self.ids))
+                    self.requests[key] = inbox
+                    if changed is not None:
+                        self.watches[key] = changed
+                    self._send(id=key, url=str(location), watch=changed is not None)
+                    break
+            time.sleep(min(delay, 0.05))
+        else:
+            return
+        complete = False
+        try:
+            deadline = time.monotonic() + 120
+            while not cancelled():
+                try:
+                    event = inbox.get(timeout=0.05)
+                except queue.Empty:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError('Délai de réponse KIO dépassé')
+                    continue
+                if event['event'] == 'done':
+                    complete = True
+                    return
+                if event['event'] != 'items':
+                    raise OSError(event.get('error') or 'Inventaire KIO incomplet')
+                yield event['entries']
+                deadline = time.monotonic() + 30
+        finally:
+            with self.lock:
+                if self.requests.pop(key, None) is not None and not complete:
+                    self.watches.pop(key, None)
+                    self._send(id=key, cancel=True)
+
+
+inventory = Inventory()
+atexit.register(inventory.close)

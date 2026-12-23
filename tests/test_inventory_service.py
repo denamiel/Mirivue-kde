@@ -1,0 +1,170 @@
+"""Integration with the same persistent KCoreDirLister executable as the GUI."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import os
+import threading
+import unittest
+
+from mirivue.inventory import Inventory
+from mirivue.platform_services import services
+
+
+class TestInventory(unittest.TestCase):
+    def setUp(self):
+        self.tool = os.getenv('MIRIVUE_TEST_KIO_LIST_EXECUTABLE') or services.tool_path('mirivue-kio-list')
+        if not self.tool:
+            if os.getenv('MIRIVUE_TEST_KIO_LIST_EXECUTABLE') is not None or os.getenv('MIRIVUE_TEST_DESKTOP_WORKER'):
+                self.fail('Missing native mirivue-kio-list during qualification')
+            self.skipTest('Build mirivue-kio-list to exercise the native protocol')
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.service = Inventory()
+        self.addCleanup(self.service.close)
+
+    def batches(self, folder, flag=None):
+        return self.service.batches(self.tool, folder, lambda: False, flag)
+
+    def test_isolation_and_reuse(self):
+        def read(index):
+            folder = self.root / str(index)
+            folder.mkdir()
+            (folder / f'{index}.txt').touch()
+            return [item['name'] for batch in self.batches(folder) for item in batch]
+        with ThreadPoolExecutor(4) as pool:
+            self.assertEqual(list(pool.map(read, range(8))), [[f'{i}.txt'] for i in range(8)])
+        process = self.service.process
+        self.assertEqual(read(9), ['9.txt'])
+        self.assertIs(process, self.service.process)
+        self.assertFalse(self.service.requests)
+
+    def test_progress_cancel_and_restart(self):
+        for i in range(600):
+            (self.root / str(i)).touch()
+        stream = self.batches(self.root)
+        self.assertLessEqual(len(next(stream)), 256)
+        stream.close()
+        self.assertFalse(self.service.requests)
+        process = self.service.process
+        process.kill()
+        process.wait(timeout=5)
+        rows = [item for batch in self.batches(self.root) for item in batch]
+        self.assertEqual(len({r['url'] for r in rows}), 600)
+        self.assertIsNot(self.service.process, process)
+
+    def test_watch_and_release(self):
+        changed = threading.Event()
+        list(self.batches(self.root, changed))
+        (self.root / 'arrivée').touch()
+        self.assertTrue(changed.wait(6))
+        self.service.unsubscribe(changed)
+        self.assertFalse(self.service.watches)
+
+    def test_two_views_of_one_folder_get_fresh_unique_rows(self):
+        (self.root / 'before').touch()
+        first = threading.Event()
+        list(self.batches(self.root, first))
+        (self.root / 'before').unlink()
+        (self.root / '.after').touch()
+        second = threading.Event()
+        items = [item for batch in self.batches(self.root, second) for item in batch]
+        self.assertEqual([(i['name'], i['hidden']) for i in items], [('.after', True)])
+        self.service.unsubscribe(first)
+        self.assertEqual(list(self.service.watches.values()), [second])
+        self.service.unsubscribe(second)
+
+    def test_recursive_kio_search_reuses_service_and_skips_hidden_trees(self):
+        from unittest.mock import patch
+        from mirivue.background_listing import KioRemoteSearchWorker
+        for name in ('public', '.private'):
+            folder = self.root / name
+            folder.mkdir()
+            (folder / 'match.txt').touch()
+        worker = KioRemoteSearchWorker(self.root.as_uri(), 'match')
+        rows = []
+        worker.listed.connect(rows.extend)
+        with patch('mirivue.inventory.inventory', self.service), patch.object(services, 'tool_path', return_value=self.tool):
+            worker.run()
+        self.assertEqual([str(r.path) for r in rows], [(self.root / 'public/match.txt').as_uri()])
+        self.assertFalse(self.service.requests)
+
+    def test_shared_snapshots_follow_mutations_and_hidden_file(self):
+        flag = threading.Event()
+        list(self.batches(self.root, flag))
+        (self.root / '.hidden').write_text('private\n')
+        (self.root / 'private').touch()
+        for i in range(10):
+            path = self.root / str(i)
+            path.touch()
+            other = threading.Event() if i % 2 else None
+            rows = [r for batch in self.batches(self.root, other) for r in batch]
+            self.assertCountEqual([(r['name'], r['hidden']) for r in rows],
+                                  [('.hidden', True), ('private', True), (str(i), False)])
+            if other:
+                self.service.unsubscribe(other)
+            path.unlink()
+
+    def test_restart_reestablishes_local_watch(self):
+        flag = threading.Event()
+        list(self.batches(self.root, flag))
+        self.service.process.kill()
+        self.assertTrue(flag.wait(5))
+        self.assertFalse(self.service.subscribed(flag))
+        flag.clear()
+        list(self.batches(self.root, flag))
+        self.assertTrue(self.service.subscribed(flag))
+        (self.root / 'new').touch()
+        self.assertTrue(flag.wait(6))
+
+
+class TestProtocol(unittest.TestCase):
+    def test_noise_between_batches_does_not_break_subscription(self):
+        with TemporaryDirectory() as tmp:
+            tool = Path(tmp) / 'service'
+            tool.write_text("""#!/usr/bin/env python3
+import sys, json
+for line in sys.stdin:
+    key = json.loads(line)['id']
+    for name in ['a', 'b']:
+        print(json.dumps(dict(id=key, event='items', entries=[dict(name=name)])))
+        print('diagnostic')
+        print('null')
+    print(json.dumps(dict(id=key, event='done')), flush=True)
+""")
+            tool.chmod(0o700)
+            service = Inventory()
+            self.addCleanup(service.close)
+            flag = threading.Event()
+            with self.assertLogs(level='WARNING'):
+                rows = list(service.batches(tool, tmp, lambda: False, flag))
+            self.assertEqual(rows, [[{'name': 'a'}], [{'name': 'b'}]])
+            self.assertTrue(service.subscribed(flag))
+            self.assertFalse(flag.is_set())
+
+    def test_backoff_is_bounded_and_cancellable(self):
+        from unittest.mock import Mock, patch
+        service = Inventory()
+        with patch('mirivue.inventory.time.monotonic', return_value=42):
+            for delay in (1, 2, 4, 8, 16, 30, 30):
+                service.process = Mock()
+                service.outbox = Mock()
+                service._stop()
+                self.assertEqual(service.retry_at, 42 + delay)
+            self.assertTrue(service.retry_suspended())
+            cancelled = Mock(side_effect=[False, False, True])
+            self.assertEqual(list(service.batches('unused', '/', cancelled)), [])
+
+    def test_remote_errors_and_progress_remove_password(self):
+        from unittest.mock import patch
+        from mirivue.background_listing import KioRemoteSearchWorker
+        worker = KioRemoteSearchWorker('sftp://user:secret@example.invalid/folder', 'a')
+        messages = []
+        worker.notice.connect(messages.append)
+        worker.progress.connect(lambda n, m, url: messages.append(url))
+        with patch.object(services, 'inventory_batches', side_effect=OSError):
+            worker.run()
+        self.assertEqual(len(messages), 2)
+        for message in messages:
+            self.assertIn('example.invalid', message)
+            self.assertNotIn('secret', message)

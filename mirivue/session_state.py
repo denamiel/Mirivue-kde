@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from PySide6.QtWidgets import QMessageBox, QCheckBox
 from .i18n import tr
+from .settings_privacy import clean_locations
 
 
 class SessionMixin:
@@ -25,7 +26,7 @@ class SessionMixin:
 
     def save_tab_session(self):
         if getattr(self, '_tabs', None):
-            self.settings.setValue('session/tabs-v1', json.dumps(self.session_snapshot(), ensure_ascii=False))
+            self.settings.setValue('session/tabs-v1', json.dumps(clean_locations(self.session_snapshot()), ensure_ascii=False))
             self.settings.sync()
             from PySide6.QtCore import QSettings
             success = self.settings.status() == QSettings.Status.NoError

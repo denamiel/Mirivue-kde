@@ -48,6 +48,9 @@ def read(settings, key, default):
         return default
 
 def write(settings, key, value):
+    if key in ('recent-items-v1', 'history', 'pending', 'media-profiles', 'collections-v1', 'personal-labels-v1'):
+        from .settings_privacy import clean_locations
+        value = clean_locations(value)
     store = getattr(settings, tr('_mirivue_store'), None)
     large = key in (tr('results'), tr('duplicates')) and len(value) > 128 or (key in (tr('pending'), tr('history')) and sum((len(j.get(tr('rows'), [])) for j in value)) > 128)
     if large or store:

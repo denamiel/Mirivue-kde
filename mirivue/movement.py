@@ -1,4 +1,5 @@
 from .item_presentation import map_file_index
+from .mounts import network_mount
 from .i18n import tr, trf
 tr('User-facing grouping and confirmed file moves.')
 from pathlib import Path
@@ -120,7 +121,8 @@ class MovementMixin(BackgroundTransfers):
         for pane in self.panes:
             if not pane.folder:
                 continue
-            if Location.from_value(pane.folder).is_uri or self.is_network_location(pane.folder):
+            if (Location.from_value(pane.folder).is_uri or getattr(pane, 'network_folder', None) == pane.folder
+                    or network_mount(pane.folder)):
                 self.queue_pane_rescan(pane)
             else:
                 folder = Path(pane.folder)
