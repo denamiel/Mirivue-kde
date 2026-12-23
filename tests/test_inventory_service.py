@@ -53,6 +53,19 @@ class TestInventory(unittest.TestCase):
         self.assertEqual(len({r['url'] for r in rows}), 600)
         self.assertIsNot(self.service.process, process)
 
+    def test_independent_snapshot_preserves_hidden_names_and_exact_urls(self):
+        (self.root / '.hidden').write_text('private\n')
+        (self.root / 'private').touch()
+        (self.root / 'visible ').touch()
+        (self.root / 'broken').symlink_to(self.root / 'missing')
+        rows = [r for batch in self.batches(self.root) for r in batch]
+        self.assertCountEqual([(r['name'], r['hidden']) for r in rows],
+                              [('.hidden', True), ('private', True),
+                               ('visible ', False), ('broken', False)])
+        self.assertEqual(len({r['url'] for r in rows}), 4)
+        self.assertFalse(self.service.watches)
+        self.assertFalse(self.service.requests)
+
     def test_watch_and_release(self):
         changed = threading.Event()
         list(self.batches(self.root, changed))

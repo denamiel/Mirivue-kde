@@ -117,20 +117,23 @@ public:
             return;
         }
         const bool watch = message.value("watch").toBool();
+        // One-shot requests have no subscription lifecycle. Use the same
+        // independent, streaming KIO snapshot whether the folder is shared
+        // with a watched pane or not.
+        if (!watch) {
+            snapshot(id, url);
+            return;
+        }
         // An in-use URL can report a cached completion *before* KIO
         // reconciles its contents, even with Reload.
         bool shared = false;
         for (auto *other : active) {
             if (other->url().matches(url, QUrl::StripTrailingSlash)) shared = true;
         }
-        if (shared && !watch) {
-            snapshot(id, url);
-            return;
-        }
         auto *lister = new KCoreDirLister(this);
         active.insert(id, lister);
         lister->setAutoErrorHandlingEnabled(false);
-        lister->setAutoUpdate(watch);
+        lister->setAutoUpdate(true);
         lister->setShowHiddenFiles(true);
         if (url.isLocalFile()) {
             lister->setDelayedMimeTypes(true);
@@ -139,7 +142,7 @@ public:
         auto changed = [=] {
             if (lister->property("listed").toBool()) sendEvent(id, "changed");
         };
-        if (watch && url.isLocalFile()) {
+        if (url.isLocalFile()) {
             // Cover the interval before the KDirWatch backend is armed.
             auto *guard = new QFileSystemWatcher({url.toLocalFile()}, lister);
             connect(guard, &QFileSystemWatcher::directoryChanged, lister, changed);
@@ -171,7 +174,6 @@ public:
                     return;
                 }
                 sendEvent(id, "done");
-                if (!watch) release(id);
             });
         });
         auto fail = [=](const QString &reason) {
