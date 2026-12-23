@@ -19,3 +19,13 @@ Base : sources exactes de la 1.2.0 RC2, promues après qualification dans la PR 
 - Documenter exactement la version, les résultats et les limitations ; ne qualifier aucune étape de terminée avant les mesures et tests correspondants.
 
 Étape 2 (premier lot, à valider) : le protocole natif transmet les ajouts, suppressions et paires de rafraîchissement. Python conserve une file bornée par abonnement et invalide en cas de perte connue, lot incorrect ou saturation. Le comportement graphique de secours est conservé jusqu’à validation de l’application incrémentale des événements.
+
+Les contrôles Fedora (dont les trois passes de qualification) et Arch du
+protocole détaillé ont réussi. Deuxième lot : les événements SMB/SFTP portant
+sur des enfants directs sont validés contre l'inventaire avant toute mutation ;
+les ajouts et suppressions sont traités sans réinitialiser le modèle, et un
+rafraîchissement de même identité conserve les indices et la sélection. Les
+cas ambigus, les changements de nom ou de visibilité et les données enrichies
+conservent le chemin de secours. Le transport des événements est drainé
+atomiquement pour tous les emplacements. L'application incrémentale locale et
+les mesures sur serveurs SMB/SFTP restent à réaliser et valider.

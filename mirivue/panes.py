@@ -602,7 +602,11 @@ class PaneMixin:
                         self.show_activity_message(tr('Service KIO interrompu à répétition. Actualisez pour réessayer.'))
                         pane.inventory_warning = True
                     return
-                changed.clear()
+                changes = inventory.take_changes(changed)
+                if (Location.from_value(self.folder).is_uri
+                        and inventory.subscribed(changed)
+                        and self.apply_remote_inventory_delta(pane, changes)):
+                    return
                 if (Location.from_value(self.folder).is_uri
                         or getattr(pane, 'network_folder', None) == self.folder
                         or not inventory.subscribed(changed)):
@@ -616,6 +620,50 @@ class PaneMixin:
                     self.watch_visible_directories()
                     self.visible_timer.start()
             self.run_in_pane(pane, refresh)
+
+    def apply_remote_inventory_delta(self, pane, changes):
+        """Apply validated changes without resetting the model or selection."""
+        from .inventory_delta import remote_delta_plan
+        model = self.model
+        if not model.complete_inventory or getattr(pane, 'pending_transfer_selection', None):
+            return False
+        if QUrl(str(self.folder)).scheme() not in ('smb', 'sftp'):
+            return False
+
+        def lookup(path):
+            positions = model.positions_for_path(path)
+            if len(positions) > 1 or (positions and path in model.hidden_rows):
+                raise ValueError('Duplicate inventory identity')
+            return model.rows[positions[0]] if positions else model.hidden_rows.get(path)
+
+        plan = remote_delta_plan(self.folder, changes, lookup)
+        if plan is None:
+            return False
+        if not plan:
+            return True
+        removed = {path for path, row in plan.items() if row is None}
+        if removed:
+            model.remove_paths(removed)
+        additions = []
+        for path, row in plan.items():
+            if row is None:
+                continue
+            positions = model.positions_for_path(path)
+            if positions:
+                # Replacement in place keeps selection and persistent indices.
+                index = positions[0]
+                model.row_icons.pop(path, None)
+                model.thumbnails.pop(path, None)
+                model.rows[index] = row
+                model.dataChanged.emit(model.index(index, 0), model.index(index, model.columnCount() - 1))
+            elif row.is_hidden and not pane.hidden_state:
+                model.hidden_rows[path] = row
+            else:
+                additions.append(row)
+        model.add_preliminary(additions)
+        self.update_empty_state()
+        self.update_summary()
+        return True
 
     def subscribe_inventory(self, pane):
         self.release_inventory(pane)

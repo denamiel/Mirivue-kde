@@ -65,6 +65,41 @@ class TestStartupHidden(unittest.TestCase):
             self.assertFalse(w.stop.isEnabled())
             right.scanning = False
 
+    def test_remote_delta_keeps_selection_and_other_rows(self):
+        from PySide6.QtCore import QItemSelectionModel
+        from mirivue.inventory_delta import remote_delta_row
+        w = self.window
+        self.settle()
+        pane = w.bound_pane
+        folder = 'sftp://example.invalid/test'
+        def item(name, size=5, **updates):
+            return dict({'url': folder + '/' + name, 'realName': name, 'name': name,
+                         'hidden': name.startswith('.'), 'directory': False,
+                         'size': size, 'modified': 123, 'accessed': 123}, **updates)
+        first, selected = item('first'), item('selected')
+        w.folder = pane.folder = folder
+        w.model.clear()
+        rows = [remote_delta_row(folder, value) for value in (first, selected)]
+        w.model.add_preliminary(rows)
+        w.model.complete_inventory = True
+        indexes = w.model.positions_for_path(selected['url'])
+        index = w.proxy.mapFromSource(w.model.index(indexes[0], 0))
+        w.table.selectionModel().select(index, QItemSelectionModel.SelectionFlag.Select |
+                                       QItemSelectionModel.SelectionFlag.Rows)
+        pane.hidden_state = False
+        events = [{'op': 'remove', 'before': first},
+                  {'op': 'refresh', 'before': selected, 'after': dict(selected, size=42)},
+                  {'op': 'add', 'after': item('.private')}]
+        self.assertTrue(w.apply_remote_inventory_delta(pane, events))
+        self.assertEqual([r.path for r in w.model.rows], [selected['url']])
+        self.assertEqual(w.model.rows[0].sort_values[1], 42)
+        self.assertEqual(w.model.hidden_rows[folder + '/.private'].real_name, '.private')
+        self.assertEqual(len(w.table.selectionModel().selectedRows()), 1)
+        self.assertEqual(w.model.rows[w.proxy.mapToSource(w.table.selectionModel().selectedRows()[0]).row()].path,
+                         selected['url'])
+        self.assertFalse(w.apply_remote_inventory_delta(pane, [{'op': 'remove', 'before': first}]))
+        self.assertEqual(len(w.model.rows), 1)
+
     def test_late_metadata_survives_hide_and_reveal(self):
         from mirivue.metadata import fingerprint
         from unittest.mock import patch

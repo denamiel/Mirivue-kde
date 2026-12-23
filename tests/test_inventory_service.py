@@ -233,3 +233,44 @@ for line in sys.stdin:
         for message in messages:
             self.assertIn('example.invalid', message)
             self.assertNotIn('secret', message)
+
+
+class TestRemoteDeltaPlan(unittest.TestCase):
+    folder = 'sftp://example.invalid/test'
+
+    def item(self, name, **updates):
+        from PySide6.QtCore import QUrl
+        url = QUrl(self.folder)
+        url.setPath(url.path() + '/' + name)
+        return dict({'url': url.toString(), 'name': name, 'realName': name,
+                     'directory': False, 'hidden': name.startswith('.'),
+                     'size': 5, 'modified': 123, 'accessed': 123, 'mime': 'text/plain'}, **updates)
+
+    def test_exact_identity_and_whole_batch_validation(self):
+        from mirivue.inventory_delta import remote_delta_plan, remote_delta_row
+        old, fresh = self.item('ancien '), self.item('nouveau é ')
+        row = remote_delta_row(self.folder, old)
+        lookup = {row.path: row}.get
+        events = [{'op': 'remove', 'before': old}, {'op': 'add', 'after': fresh}]
+        plan = remote_delta_plan(self.folder, events, lookup)
+        self.assertIsNone(plan[old['url']])
+        self.assertEqual(plan[fresh['url']].real_name, 'nouveau é ')
+        # A foreign child invalidates the entire batch, not just one event.
+        foreign = dict(fresh, url='sftp://example.invalid/elsewhere/nouveau')
+        self.assertIsNone(remote_delta_plan(self.folder, events + [{'op': 'add', 'after': foreign}], lookup))
+        self.assertIs(lookup(row.path), row)
+
+    def test_refresh_and_invalidation(self):
+        from mirivue.inventory_delta import remote_delta_plan, remote_delta_row
+        item = self.item('film ')
+        row = remote_delta_row(self.folder, item)
+        lookup = {row.path: row}.get
+        self.assertEqual(remote_delta_plan(self.folder, [{'op': 'refresh', 'before': item, 'after': item}], lookup), {})
+        after = dict(item, size=6, modified=124)
+        result = remote_delta_plan(self.folder, [{'op': 'refresh', 'before': item, 'after': after}], lookup)
+        self.assertEqual(result[row.path].sort_values[1], 6)
+        for bad in (dict(item, size=42), dict(item, hidden=True)):
+            self.assertIsNone(remote_delta_plan(self.folder, [{'op': 'refresh', 'before': bad, 'after': after}], lookup))
+        self.assertIsNone(remote_delta_plan(self.folder, None, lookup))
+        self.assertIsNone(remote_delta_plan(self.folder, [{'op': 'refresh', 'before': item, 'after': self.item('rename')}], lookup))
+        self.assertIsNone(remote_delta_plan(self.folder, [{'op': 'add', 'after': item}], lookup))
