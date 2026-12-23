@@ -109,7 +109,7 @@ class Kde:
         self.request("copy", [child], destination.as_uri())
 
     def check_media(self, directory):
-        from PySide6.QtCore import QItemSelectionModel
+        from PySide6.QtCore import QItemSelectionModel, QThread
         from PySide6.QtTest import QTest
         from mirivue.app import Window
         from mirivue.background_listing import listed_media_entry
@@ -131,6 +131,16 @@ class Kde:
                     return
                 QTest.qWait(50)
             raise AssertionError(message)
+
+        class ShutdownProbe(QThread):
+            """Keep a registered worker alive through the first close event."""
+
+            def run(self):
+                deadline = time.monotonic() + 5
+                while not self.isInterruptionRequested() and time.monotonic() < deadline:
+                    self.msleep(10)
+                # Model a worker that must finish cleaning up after cancellation.
+                self.msleep(150)
 
         try:
             wait_for(lambda: not window.scanning, "Le dossier d’essai n’a pas été chargé.")
@@ -157,10 +167,24 @@ class Kde:
                 wait_for(lambda: player.playbackState() == player.PlaybackState.PausedState,
                          "La lecture ne se met pas en pause.")
                 window.stop_media_playback()
+
+            # Exercise the asynchronous shutdown even when the real preview
+            # workers happen to have finished before close() is called.
+            probe = ShutdownProbe()
+            window.start_runtime_worker(probe, "Validation de la fermeture")
         finally:
+            # closeEvent may ignore the first request while background threads
+            # finish and schedule another close via QTimer. Keep the Window
+            # alive and dispatch Qt events until the actual close is accepted.
             window.quit_requested = True
             window.close()
-            self.app.processEvents()
+            wait_for(
+                lambda: not window.isVisible()
+                and not window.runtime_tasks.running()
+                and not any(thread.isRunning() for thread in window.findChildren(QThread)),
+                "La fenêtre Mirivue ou ses traitements sont encore actifs après la demande de fermeture.",
+            )
+        print("Fermeture de la fenêtre et arrêt des threads vérifiés", flush=True)
 
 
 def run(backend):
