@@ -278,6 +278,14 @@ def _os_description() -> str:
         return platform.platform()
 
 
+_native_failures = {}
+
+
+def native_fallback(component, error):
+    _native_failures[component] = str(error)
+    record_tool_failure(component, error)
+
+
 def _kio_state() -> str:
     helper = Path(__file__).resolve().parent.parent / "tools" / "mirivue-kio-service"
     if not helper.is_file() or not os.access(helper, os.X_OK):
@@ -321,5 +329,6 @@ def diagnostic_report(version: str | None = None) -> str:
     lines.append(f"- 7z/7zz : {_command_version(seven_zip) if seven_zip else 'absent'}")
     lines.append(f"- unar/unrar : {_command_version(rar_reader) if rar_reader else 'absent'}")
     lines.append(f"- KIO/KF6 : {_kio_state()}")
+    lines.extend(f"- {name} (repli) : {reason}" for name, reason in _native_failures.items())
     lines.extend(("", f"Journal local : {log_path()}", "Télémétrie : désactivée (aucune transmission automatique)"))
     return "\n".join(lines)

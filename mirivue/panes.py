@@ -1,6 +1,8 @@
 from .i18n import tr
 tr("Independent directory views sharing the window's file operations and job queue.\n\nOnly GUI-thread callbacks bind a pane. Worker signals capture their originating\npane, so navigation in the other view cannot redirect results or cancellation.\n")
 from pathlib import Path
+import threading
+from .inventory import inventory
 import os
 import json
 from types import SimpleNamespace
@@ -368,6 +370,7 @@ class PaneMixin:
         self.sync_pane_path_bars()
         self.sync_pane_controls()
         self.update_navigation()
+        self.watch_visible_directories()
         if getattr(self, '_restoring_session', False):
             pass
         elif any(getattr(pane, '_session_listing_pending', False)
@@ -457,6 +460,7 @@ class PaneMixin:
     def retire_pane(self, pane):
         """Cancel pane lookups without waiting; reject every queued UI delivery."""
         pane._closed = True
+        self.release_inventory(pane)
         timer = getattr(pane, 'column_save_timer', None)
         if timer is not None:
             timer.stop()
@@ -577,6 +581,76 @@ class PaneMixin:
             operation = 'link' if action == Qt.DropAction.LinkAction else 'copy' if action == Qt.DropAction.CopyAction else 'move'
             QTimer.singleShot(0, lambda: self.drop_operation(paths, destination, operation))
 
+    def release_inventory(self, pane):
+        changed = getattr(pane, 'inventory_changed', None)
+        if changed is not None:
+            inventory.unsubscribe(changed)
+            pane.inventory_changed = None
+
+    def check_inventory_changes(self):
+        if self.closing:
+            return
+        for pane in self.panes:
+            changed = getattr(pane, 'inventory_changed', None)
+            if not changed or not changed.is_set():
+                continue
+            def refresh():
+                if self.scanning or self.search_active or self.move_worker is not None:
+                    return
+                if inventory.retry_suspended():
+                    if not getattr(pane, 'inventory_warning', False):
+                        self.show_activity_message(tr('Service KIO interrompu à répétition. Actualisez pour réessayer.'))
+                        pane.inventory_warning = True
+                    return
+                changed.clear()
+                if (Location.from_value(self.folder).is_uri
+                        or getattr(pane, 'network_folder', None) == self.folder
+                        or not inventory.subscribed(changed)):
+                    if not getattr(pane, 'pending_transfer_selection', None):
+                        names = {QUrl(str(self.row(index).path)).fileName() if isinstance(self.row(index).path, str)
+                                 else self.row(index).path.name for index in self.selected_indexes()}
+                        if names:
+                            pane.pending_transfer_selection = (self.folder, names)
+                    self.scan()
+                else:
+                    self.watch_visible_directories()
+                    self.visible_timer.start()
+            self.run_in_pane(pane, refresh)
+
+    def subscribe_inventory(self, pane):
+        self.release_inventory(pane)
+        pane.inventory_warning = False
+        pane.inventory_changed = threading.Event()
+        self.worker.watch = pane.inventory_changed
+        self.model.complete_inventory = True
+
+    @staticmethod
+    def watched_local_folder(pane):
+        return (pane.folder and not Location.from_value(pane.folder).is_uri
+                and getattr(pane, 'network_folder', None) != pane.folder and not pane.scanning)
+
+    def watch_visible_directories(self):
+        if self.closing or not hasattr(self, tr('visible_watcher')):
+            return
+        folders = set()
+        for pane in getattr(self, tr('panes'), []):
+            if not self.watched_local_folder(pane):
+                continue
+            folders.add(str(Path(pane.folder).resolve()))
+        old = self.visible_watcher.directories()
+        remove = [path for path in old if path not in folders]
+        if remove:
+            self.visible_watcher.removePaths(remove)
+        add = [path for path in folders if path not in old]
+        if add:
+            self.visible_watcher.addPaths(add)
+        # Reconfiguring watches for one pane must not discard pending changes
+        # in the other. In particular, a native KIO drop may just have removed
+        # a source while its directoryChanged notification is still queued.
+        previous = self._visible_snapshots
+        self._visible_snapshots = {Path(path): previous[Path(path)] if Path(path) in previous
+                                   else self.visible_folder_snapshot(path) for path in folders}
+
     def capture_pane(self):
         p = self.bound_pane
         if p is None:
@@ -603,7 +677,8 @@ class PaneMixin:
             self.hidden_action.blockSignals(True)
             self.hidden_action.setChecked(pane.hidden_state)
             self.hidden_action.blockSignals(False)
-            self.apply_hidden_filter()
+            if not self._pane_context_depth:
+                self.apply_hidden_filter()
         self.sync_native_navigator_state(pane)
         mode = pane.content_stack.currentIndex()
         button = self.view_buttons.button(mode)
@@ -678,7 +753,7 @@ class PaneMixin:
         pane.state_filter = tr('Tous les états')
         pane.folder_sorts = {}
         pane.folder_views = {}
-        pane.hidden_state = self.hidden.isChecked()
+        self.init_pane_visibility(pane)
         pane.extra_columns = ()
         pane.view_mode = pane.content_stack.currentIndex()
         pane.container = QWidget()
@@ -1005,7 +1080,9 @@ class PaneMixin:
                 self.sync_native_navigator_state(pane)
                 pane.path_bar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
                 self.pane_path_layout.addWidget(pane.path_bar, 1)
-            except (AttributeError, ImportError, OSError, RuntimeError, ValueError):
+            except (AttributeError, ImportError, OSError, RuntimeError, ValueError) as error:
+                from .diagnostics import native_fallback
+                native_fallback('KUrlNavigator', error)
                 pane.native_navigator = None
         pane.path_escape = QShortcut(QKeySequence('Escape'), pane.path_bar)
         pane.path_escape.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -1143,9 +1220,10 @@ class PaneMixin:
 
         def populate(entries):
             menu.clear()
-            show_hidden = self.hidden.isChecked()
+            from .file_visibility import kio_is_hidden
+            show_hidden = pane.hidden_state
             folders = sorted((entry for entry in entries if entry.get('directory')
-                              and (show_hidden or not str(entry.get('name', '')).startswith('.'))),
+                              and (show_hidden or not kio_is_hidden(entry))),
                              key=lambda entry: str(entry.get('name', '')).casefold())
             for entry in folders:
                 target = str(entry.get('url') or '')
@@ -1163,8 +1241,11 @@ class PaneMixin:
         if not tool and (not local.scheme() or local.isLocalFile()):
             folder = local.toLocalFile() if local.isLocalFile() else source
             try:
+                from .file_visibility import hidden_names, local_is_hidden
+                names = hidden_names(folder)
                 with os.scandir(folder) as listing:
-                    entries = [{'name': item.name, 'url': item.path, 'directory': item.is_dir()}
+                    entries = [{'name': item.name, 'url': item.path, 'directory': item.is_dir(),
+                                'hidden': local_is_hidden(item.path, names)}
                                for item in listing]
             except OSError:
                 entries = []

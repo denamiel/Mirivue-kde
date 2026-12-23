@@ -4,8 +4,10 @@
 # No Dolphin source code is copied into this module.
 """Display-style scope, independently of media column profiles."""
 from pathlib import Path
+from .locations import Location
+from .settings_privacy import saved_location
 from .metadata import HEADERS
-from PySide6.QtCore import QStandardPaths, QUrl, Qt
+from PySide6.QtCore import QDir, QStandardPaths, QUrl, Qt
 
 
 def per_folder_views(settings):
@@ -31,7 +33,7 @@ def stored_style(settings, folder):
     scoped = per_folder_views(settings) or bool(special)
     if scoped:
         styles = settings.value('view/folder-styles-v1', {})
-        style = styles.get(str(folder), {}) if isinstance(styles, dict) else {}
+        style = styles.get(saved_location(str(folder)), {}) if isinstance(styles, dict) else {}
     else:
         style = settings.value('view/common-style', {})
     defaults = {}
@@ -46,6 +48,71 @@ def stored_style(settings, folder):
 
 
 class ViewPolicyMixin:
+    def apply_hidden_filter(self):
+        flags = QDir.Filter.AllDirs | QDir.Filter.NoDotAndDotDot
+        if self.hidden.isChecked():
+            flags |= QDir.Filter.Hidden
+        if self.filesystem.filter() != flags:
+            self.filesystem.setFilter(flags)
+
+    def change_hidden(self, checked):
+        self._startup_hidden_override = False
+        pane = getattr(self, 'bound_pane', None)
+        if pane is not None:
+            pane.startup_hidden_override = False
+            pane.hidden_state = checked
+            if not per_folder_views(self.settings) and not special_view(self.settings, self.folder):
+                pane.common_hidden = checked
+            self.sync_native_navigator_state(pane)
+        self.remember_folder_display(self.folder, 'hidden', checked)
+        self.apply_hidden_filter()
+        if self.folder:
+            self.refresh_visibility()
+
+    def refresh_visibility(self):
+        # Keep hidden rows outside the actionable model. Existing consumers of
+        # model.rows (including bulk operations) must only see visible entries.
+        if self.search_active or not self.model.complete_inventory:
+            self.refresh_current_view()
+            return
+        model = self.model
+        if self.hidden.isChecked():
+            reveal = list(model.hidden_rows.values())
+            model.hidden_rows.clear()
+            model.add_preliminary(reveal)
+            if reveal and not self.scanning and not Location.from_value(self.folder).is_uri:
+                media = [r.path for r in reveal if r.media_type in ('video', 'audio', 'image')]
+                if media:
+                    self.start_duration_lookup(self.bound_pane, media)
+                if any(r.is_dir for r in reveal):
+                    self.start_folder_sizes()
+                self.start_thumbnails()
+        else:
+            hidden = {r.path: r for r in model.rows if r.is_hidden}
+            if hidden:
+                model.remove_paths(hidden)
+            model.hidden_rows.update(hidden)
+        self.update_empty_state()
+        self.update_summary()
+        self.update_delete_button()
+
+    def init_pane_visibility(self, pane):
+        # Snapshot the shared preference once. Other panes may save a new
+        # default while this pane is browsing or waiting for its first scan.
+        pane.startup_hidden_override = self._startup_hidden_override
+        common = self.settings.value('view/common-style', {})
+        default_hidden = self.settings.value('view/hidden', False, type=bool)
+        pane.common_hidden = bool(common.get('hidden', default_hidden)) if isinstance(common, dict) else default_hidden
+        pane.hidden_state = not pane.startup_hidden_override and pane.common_hidden
+
+    def restore_visibility_scope(self):
+        if not self.folder:
+            return
+        previous = self.bound_pane.hidden_state
+        self.restore_folder_view(self.folder)
+        if previous != self.bound_pane.hidden_state:
+            self.refresh_visibility()
+
     def set_sorting_options(self, mode, hidden_last):
         mode = mode if mode in (0, 1, 2) else 0
         self.settings.setValue('sorting/mode', mode)
@@ -73,9 +140,9 @@ class ViewPolicyMixin:
             return
         styles = self.settings.value('view/folder-styles-v1', {})
         styles = dict(styles) if isinstance(styles, dict) else {}
-        style = dict(styles.get(str(folder), {}))
+        style = dict(styles.get(saved_location(str(folder)), {}))
         style[key] = value
-        styles[str(folder)] = style
+        styles[saved_location(str(folder))] = style
         self.settings.setValue('view/folder-styles-v1', styles)
 
     def remember_folder_sort(self, pane, column, order):
@@ -103,7 +170,7 @@ class ViewPolicyMixin:
         style = self.folder_display_style(destination)
         default_mode = self.settings.value('view/mode', 1, type=int)
         if per_folder_views(self.settings):
-            default_mode = pane.folder_views.get(destination, modes.get(destination, default_mode))
+            default_mode = pane.folder_views.get(destination, modes.get(saved_location(destination), default_mode))
         mode = style.get('mode', default_mode)
         try:
             mode = int(mode)
@@ -154,10 +221,13 @@ class ViewPolicyMixin:
             allowed = {1, 2, 3, 4, 14, 19, 20}
             pane.extra_columns = tuple(column for column in raw_columns if type(column) is int and column in allowed) if isinstance(raw_columns, (list, tuple)) else ()
             self.update_pane_extra_information(pane)
-            hide_at_startup = ((startup or getattr(self, '_startup_hidden_override', False))
-                               and self.settings.value('view/hide-hidden-on-startup', False, type=bool))
-            hidden = (False if hide_at_startup
-                      else bool(style.get('hidden', self.settings.value('view/hidden', False, type=bool))))
+            if ((startup or pane.startup_hidden_override)
+                    and self.settings.value('view/hide-hidden-on-startup', False, type=bool)):
+                hidden = False
+            elif per_folder_views(self.settings) or special_view(self.settings, destination):
+                hidden = bool(style.get('hidden', pane.common_hidden))
+            else:
+                hidden = pane.common_hidden
             previews = bool(style.get('previews', self.settings.value('view/previews', False, type=bool)))
             pane.hidden_state = hidden
             self.hidden.blockSignals(True)
@@ -166,7 +236,8 @@ class ViewPolicyMixin:
             self.hidden_action.blockSignals(True)
             self.hidden_action.setChecked(hidden)
             self.hidden_action.blockSignals(False)
-            self.apply_hidden_filter()
+            if not self._pane_context_depth:
+                self.apply_hidden_filter()
             self.sync_native_navigator_state(pane)
             self.model.show_thumbnails = previews
             self.preview_action.blockSignals(True)

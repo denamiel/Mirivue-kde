@@ -4,8 +4,9 @@ import fnmatch
 import codecs
 from collections import deque
 from pathlib import Path
-from PySide6.QtCore import QThread, Signal
-from .i18n import tr
+from PySide6.QtCore import QThread, Signal, QUrl
+from .duration_queue import DurationQueue
+from .i18n import tr, trf
 from .metadata import EXTENSIONS, basic_entry, update_modification
 from .file_visibility import hidden_names, local_is_hidden, kio_is_hidden
 
@@ -137,8 +138,16 @@ class KioRemoteSearchWorker(RecursiveSearchWorker):
         super().__init__(location, query, **kwargs)
         self.location = str(location)
 
-    def run(self):
+    def remote_items(self, location):
         from .platform_services import services
+        try:
+            for batch in services.inventory_batches(location, self.isInterruptionRequested):
+                yield from batch
+        except OSError:
+            if not self.isInterruptionRequested():
+                self.notice.emit(trf('Impossible de lire : \x1f0\x1f', QUrl(location).toDisplayString()))
+
+    def run(self):
         from .metadata import remote_entry
         from urllib.parse import quote
         from .media import AUDIO_EXT, IMAGE_EXT
@@ -150,11 +159,7 @@ class KioRemoteSearchWorker(RecursiveSearchWorker):
             if location in seen:
                 continue
             seen.add(location)
-            entries = services.list_kio_location(location)
-            if entries is None:
-                self.notice.emit(trf('Impossible de lire : \x1f0\x1f', location))
-                continue
-            for item in entries:
+            for item in self.remote_items(location):
                 if self.isInterruptionRequested():
                     return
                 name = str(item.get(tr('name'), ''))
@@ -189,19 +194,21 @@ class KioRemoteSearchWorker(RecursiveSearchWorker):
                     self.listed.emit(batch)
                     batch = []
                 if self.scanned % 256 == 0:
-                    self.progress.emit(self.scanned, self.found, location)
+                    self.progress.emit(self.scanned, self.found, QUrl(location).toDisplayString())
         if batch and not self.isInterruptionRequested():
             self.listed.emit(batch)
-        self.progress.emit(self.scanned, self.found, self.location)
+        self.progress.emit(self.scanned, self.found, QUrl(self.location).toDisplayString())
 
-def listed_media_entry(path, cancelled=lambda: False, *, hidden=None):
+def listed_media_entry(path, cancelled=lambda: False, *, hidden=None, defer_cache=False):
     """Use validated cache data and repair only legacy missing durations."""
     from .media import AUDIO_EXT, IMAGE_EXT, cached_media, expected_kind
     from .metadata import is_dangling_symlink
     if is_dangling_symlink(path):
         return basic_entry(path, hidden=hidden)   # nothing to read behind the link
     suffix = path.suffix.lower()
-    if suffix in EXTENSIONS:
+    if defer_cache:
+        cached = None
+    elif suffix in EXTENSIONS:
         from .metadata import cached_video
         cached = cached_video(path, cancelled=cancelled)
     elif suffix in AUDIO_EXT | IMAGE_EXT:
@@ -217,6 +224,39 @@ def listed_media_entry(path, cancelled=lambda: False, *, hidden=None):
     row.media_type = expected_kind(path)
     row.values[10] = row.sort_values[10] = tr('Informations détaillées non lues')
     return row
+
+class DurationLookupWorker(QThread):
+    """Resolve only immediately useful media properties in the background."""
+    found = Signal(object, object, object)
+
+    def __init__(self, paths, pane_id, visible=(), parent=None):
+        super().__init__(parent)
+        self.queue = DurationQueue()
+        self.queue.add(paths, visible)
+        self.avoid_baloo = len(paths) > 8
+        self.pane_id = pane_id
+
+    def run(self):
+        from .metadata import cached_quick_metadata, fingerprint
+        while not self.isInterruptionRequested():
+            path = self.queue.take()
+            if path is None:
+                return
+            if self.isInterruptionRequested():
+                return
+            try:
+                signature = fingerprint(path)
+                if self.queue.needs_cache(path):
+                    row = listed_media_entry(path, self.isInterruptionRequested, hidden=True)
+                    if row.metadata_loaded and row.file_signature == signature:
+                        self.found.emit(path, signature, {'cached_row': row})
+                values = cached_quick_metadata(path, self.isInterruptionRequested,
+                                               consult_baloo=not self.avoid_baloo)
+                if values and fingerprint(path) == signature and not self.isInterruptionRequested():
+                    self.found.emit(path, signature, values)
+            except (OSError, ValueError, TimeoutError, TypeError, InterruptedError):
+                if self.isInterruptionRequested():
+                    return
 
 class FolderSizeWorker(QThread):
     tr('Folder counts or recursive sizes are deliberately deferred until navigation ends.')

@@ -1,11 +1,67 @@
 # SPDX-FileCopyrightText: 2026 Mirivue contributors
 # SPDX-License-Identifier: MIT
 """Indices and aggregate facts following the file model's Qt notifications."""
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QModelIndex, Qt
 
 
 class ModelInventory:
+    def restore_cached_row(self, cached):
+        hidden = self.hidden_rows.get(cached.path)
+        positions = [None] if hidden is not None else self.positions_for_path(cached.path)
+        for index in positions:
+            row = hidden if index is None else self.rows[index]
+            if row.metadata_loaded or not row.is_hidden or row.file_signature != cached.file_signature:
+                continue
+            cached.duplicate_group = row.duplicate_group
+            cached.personal_label = row.personal_label
+            cached.personal_label_color = row.personal_label_color
+            if index is None:
+                self.hidden_rows[cached.path] = cached
+                return
+            self.rows[index] = cached
+            self.dataChanged.emit(self.index(index, 0), self.index(index, self.columnCount() - 1))
+
+    def inventory_rows(self):
+        yield from self.rows
+        yield from self.hidden_rows.values()
+
+    def remove_paths(self, paths):
+        paths = set(paths)
+        for path in paths:
+            self.hidden_rows.pop(path, None)
+            self.row_icons.pop(path, None)
+            self.preliminary.pop(path, None)
+            self.thumbnails.pop(path, None)
+        # A visibility toggle can hide thousands of adjacent rows at once.
+        end = len(self.rows)
+        while end:
+            if self.rows[end - 1].path not in paths:
+                end -= 1
+                continue
+            start = end - 1
+            while start and self.rows[start - 1].path in paths:
+                start -= 1
+            self.beginRemoveRows(QModelIndex(), start, end - 1)
+            del self.rows[start:end]
+            self.endRemoveRows()
+            end = start
+        self.preliminary = {row.path: i for i, row in enumerate(self.rows) if row.path in self.preliminary}
+
+    def clear(self):
+        self.beginResetModel()
+        self.rows.clear()
+        self.hidden_rows.clear()
+        self.deferred_media.clear()
+        self.complete_inventory = False
+        self.preliminary.clear()
+        self.thumbnails.clear()
+        self.row_icons.clear()
+        self.endResetModel()
+
     def init_inventory(self):
+        self.hidden_rows = {}
+        self.deferred_media = set()
+        self.complete_inventory = False
         self._path_positions = {}
         self._indexed_paths = []
         self._incomplete_flags = []

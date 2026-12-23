@@ -41,6 +41,8 @@ from .toolbar_xml import set_toolbar_default_icon
 from .panes import PaneMixin
 from .movement import MovementMixin
 from .metadata import HEADERS, EXTENSIONS, inspect, failed, quantity, basic_entry, is_dangling_symlink, remote_entry, update_modification, modification_text, normalized_date_format
+from .settings_privacy import saved_location, clean_saved_settings
+from .mounts import network_mount, network_filesystem
 from .locations import ARCHIVE_PROTOCOLS, Location, archive_protocol, archive_source_path, archive_subfolder_name, archive_url, parent_location
 from .launch_targets import LaunchRequest, parse_launch_arguments, parse_launch_requests, is_browsable_location
 from .external_locations import ExternalLocationsMixin
@@ -57,7 +59,7 @@ from .kde_places import kde_places_bookmarks, merge_kde_places
 from .places import local_places
 from .pane_status import summarize_items
 from .runtime_tasks import RuntimeTaskRegistry
-from .duration_queue import DurationQueue
+from .background_listing import DurationLookupWorker
 from .column_groups import PRIMARY_COLUMNS, MEDIA_COLUMNS
 from .action_feedback import set_action_enabled
 from .deletion_guard import selected_mount_points
@@ -68,7 +70,6 @@ from .renaming import PRESETS, batch_names, prepare_names, external_command, fin
 from .execution import is_executable_text_file
 from .organization import OrganizationMixin
 from .background_listing import RecursiveSearchWorker, KioRemoteSearchWorker, listed_media_entry, FolderSizeWorker
-from . import __version__
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 def mirivue_settings():
@@ -87,6 +88,7 @@ def mirivue_settings():
             settings.setValue(key, legacy.value(key))
         settings.setValue('migration/from-mfm-0282', True)
         settings.sync()
+    clean_saved_settings(settings)
     return settings
 # Version-scoped IPC prevents an already-running older release from silently
 # receiving launches intended for the newly installed application.
@@ -257,35 +259,6 @@ class ChangedEntriesWorker(QThread):
                     self.found.emit(failed(path, str(error)))
             self.progress.emit(index, total)
 
-class DurationLookupWorker(QThread):
-    """Resolve only immediately useful media properties in the background."""
-    found = Signal(object, object, object)
-
-    def __init__(self, paths, pane_id, visible=(), parent=None):
-        super().__init__(parent)
-        self.queue = DurationQueue()
-        self.queue.add(paths, visible)
-        self.avoid_baloo = len(paths) > 8
-        self.pane_id = pane_id
-
-    def run(self):
-        from .metadata import cached_quick_metadata
-        while not self.isInterruptionRequested():
-            path = self.queue.take()
-            if path is None:
-                return
-            if self.isInterruptionRequested():
-                return
-            try:
-                signature = fingerprint(path)
-                values = cached_quick_metadata(path, self.isInterruptionRequested,
-                                               consult_baloo=not self.avoid_baloo)
-                if values and fingerprint(path) == signature and not self.isInterruptionRequested():
-                    self.found.emit(path, signature, values)
-            except (OSError, ValueError, TimeoutError, TypeError, InterruptedError):
-                if self.isInterruptionRequested():
-                    return
-
 class ArchiveEntriesWorker(QThread):
     """List an archive root without blocking the interface before extraction."""
     completed = Signal(object, str)
@@ -326,6 +299,15 @@ class RarExtractWorker(QThread):
         self.completed.emit(ok, tr(error))
 
 class Scanner(QThread):
+    @staticmethod
+    def is_network_location(folder):
+        try:
+            fs = bytes(QStorageInfo(str(folder)).fileSystemType()).decode(tr('ascii'), tr('ignore')).lower()
+        except (OSError, TypeError, ValueError):
+            return False
+        return network_filesystem(fs)
+
+
     initial = Signal(object)
     listed = Signal(object)
     resolved = Signal(object)
@@ -333,11 +315,22 @@ class Scanner(QThread):
     notice = Signal(str)
     folder_size = Signal(object, object, bool)
 
+    watch = None
+
+    def entries(self):
+        from .directory_listing import local_entries, local_items
+        if self.watch is None:
+            yield from local_entries(self.folder, self.isInterruptionRequested)
+            return
+        for batch in services.inventory_batches(self.folder, self.isInterruptionRequested, self.watch):
+            yield from local_items(batch, self.isInterruptionRequested)
+
     def __init__(self, folder, recursive, show_hidden=False):
         super().__init__()
         self.folder, self.recursive = (folder, recursive)
         self.show_hidden = show_hidden
         self.cancelled = False
+        self.network_mount = False
         self.skip_embed_paths = set()
 
     def cancel(self):
@@ -345,22 +338,26 @@ class Scanner(QThread):
         self.requestInterruption()
 
     def run(self):
-        from .directory_listing import local_entries
         from .media import AUDIO_EXT, IMAGE_EXT
         media_extensions = EXTENSIONS | AUDIO_EXT | IMAGE_EXT
         try:
+            self.network_mount = network_mount(self.folder) or self.is_network_location(self.folder)
             initial = []
-            for path, is_dir, hidden in local_entries(self.folder, self.isInterruptionRequested):
+            for path, is_dir, hidden in self.entries():
                 if hidden and not self.show_hidden:
                     continue
                 try:
                     entry = (basic_entry(path, True, hidden=hidden) if is_dir else
-                             listed_media_entry(path, self.isInterruptionRequested, hidden=hidden)
+                             listed_media_entry(path, self.isInterruptionRequested, hidden=hidden,
+                                                defer_cache=hidden and self.watch is not None)
                              if path.suffix.lower() in media_extensions else basic_entry(path, hidden=hidden))
                     if is_dir:
                         entry.values[1], entry.sort_values[1] = '', -1
                     update_modification(entry)
                     initial.append(entry)
+                    if self.watch is not None and len(initial) == 256:
+                        self.initial.emit(initial)
+                        initial = []
                 except OSError:
                     continue
             initial.sort(key=lambda entry: natural_name_key(entry.path.name))
@@ -431,11 +428,20 @@ class KioScanner(QThread):
     def run(self):
         if self.isInterruptionRequested():
             return
-        entries = services.list_kio_location(self.location)
-        if entries is None:
+        try:
+            if getattr(self, 'watch', None) is None:
+                entries = services.list_kio_location(self.location)
+                if entries is None:
+                    raise OSError()
+                self.publish(entries)
+            else:
+                for batch in services.inventory_batches(self.location, self.isInterruptionRequested, self.watch):
+                    self.publish(batch)
+        except OSError:
             if not self.isInterruptionRequested():
                 self.notice.emit(tr('Impossible de lire cet emplacement.'))
-            return
+
+    def publish(self, entries):
         rows = []
         for item in entries:
             name = str(item.get(tr('name'), ''))
@@ -711,27 +717,6 @@ class VideoModel(ModelInventory, PresentationStateMixin, QAbstractTableModel):
         self.beginInsertRows(QModelIndex(), len(self.rows), len(self.rows))
         self.rows.append(video)
         self.endInsertRows()
-
-    def remove_paths(self, paths):
-        paths = set(paths)
-        for path in paths:
-            self.row_icons.pop(path, None)
-        for position in reversed([i for i, row in enumerate(self.rows) if row.path in paths]):
-            path = self.rows[position].path
-            self.beginRemoveRows(QModelIndex(), position, position)
-            self.rows.pop(position)
-            self.endRemoveRows()
-            self.preliminary.pop(path, None)
-            self.thumbnails.pop(path, None)
-        self.preliminary = {row.path: i for i, row in enumerate(self.rows) if row.path in self.preliminary}
-
-    def clear(self):
-        self.beginResetModel()
-        self.rows.clear()
-        self.preliminary.clear()
-        self.thumbnails.clear()
-        self.row_icons.clear()
-        self.endResetModel()
 
 def media_missing_fields(item):
     """Return the media facts that are genuinely absent for one row."""
@@ -1265,6 +1250,9 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         self.visible_timer.setInterval(350)
         self.visible_timer.timeout.connect(self.sync_visible_directories)
         self.visible_watcher.directoryChanged.connect(lambda *_: self.visible_timer.start())
+        self.inventory_timer = QTimer(self)
+        self.inventory_timer.timeout.connect(self.check_inventory_changes)
+        self.inventory_timer.start(400)
         self._visible_snapshots = {}
         self._visible_workers = []
         self.table.setSortingEnabled(True)
@@ -1387,6 +1375,8 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
                     self.trash_view_has_items)
                 places_layout.addWidget(self.native_places.widget)
             except (ImportError, OSError, RuntimeError, ValueError) as error:
+                from .diagnostics import native_fallback
+                native_fallback("KFilePlacesView", error)
                 self.native_places_error = str(error)
                 record_tool_failure('KFilePlacesView', error)
                 places_layout.addWidget(QLabel(tr('Panneau Emplacements KDE indisponible.')))
@@ -2017,6 +2007,7 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
             # Its finished handler owns deleteLater(); cancellation alone does
             # not mean that the QThread has stopped yet.
             self.folder_size_worker = None
+        self.release_inventory(self.bound_pane)
         self.model.clear()
         self.model.pending_preliminary = []
         self.model.pending_resolved = []
@@ -2165,7 +2156,9 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
                     and not self.places_panel.isVisible() and pane is self.bound_pane else '')
         pane.summary_label.set_full_text(feedback or summary, Qt.TextElideMode.ElideRight)
         pane.summary_label.setToolTip(feedback or summary)
-        if not folder:
+        if (not folder or Location.from_value(folder).is_uri
+                or getattr(pane, 'network_folder', None) == folder or pane.scanning
+                or (pane is self.bound_pane and self.scanning)):
             pane.disk_label.set_full_text('')
             pane.disk_label.setToolTip('')
             return
@@ -2270,7 +2263,7 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
                         modes = self.settings.value('view/folder-modes-v1', {})
                         modes = dict(modes) if isinstance(modes, dict) else {}
                         self.folder_view_modes = modes
-                    modes[self.folder] = mode
+                    modes[saved_location(self.folder)] = mode
                     self.settings.setValue('view/folder-modes-v1', modes)
         if remember:
             self.remember_folder_display(self.folder, 'mode', mode)
@@ -2323,6 +2316,9 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         # their native ShortcutOverride handling and their own Select All.
         self.addAction(self.select_all_action)
         self.invert_selection_action = add_menu_action('invert-selection', tr('Inverser la sélection'), tr('Ctrl+Shift+A'), self.invert_active_selection, edit_menu, 'edit-select-invert')
+        # QAction is not a QWidget: filter its shortcut event directly.
+        for action in (self.select_all_action, self.invert_selection_action):
+            action.installEventFilter(self)
         self.quick_filter_action = add_menu_action('filter', tr('Filtrer le dossier affiché'), tr('Ctrl+I'), self.show_quick_filter, edit_menu, 'view-filter')
         self.permanent_delete_action = add_menu_action('delete-permanent', tr('Supprimer définitivement…'), tr('Shift+Delete'), lambda: self.delete_selected(tr('permanent')), file_menu, 'edit-delete')
         self.zoom_in_action = add_menu_action('zoom-in', tr('Agrandir'), tr('Ctrl++'), lambda: self.zoom_active_view(1), view_menu, 'zoom-in')
@@ -2471,12 +2467,9 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         return False
 
     def select_all_active_files(self):
-        if self.active_file_view_has_focus():
-            self.active_view().selectAll()
+        self.select_all_items()
 
     def invert_active_selection(self):
-        if not self.active_file_view_has_focus():
-            return
         selection = self.active_view().selectionModel()
         for row in range(self.proxy.rowCount()):
             index = self.proxy.index(row, 0)
@@ -2573,7 +2566,7 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
     def remember_pane_folder(self, folder):
         pane = getattr(self, 'bound_pane', None)
         if pane is not None:
-            self.settings.setValue(f'panes/{pane.column_slot}-folder', folder)
+            self.settings.setValue(f'panes/{pane.column_slot}-folder', saved_location(folder))
 
     def prime_startup_pane(self, pane, folder):
         """Install a pane location without starting I/O or changing layout."""
@@ -2744,6 +2737,9 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
 
     def eventFilter(self, watched, event):
         event_type = event.type()
+        if event_type == QEvent.Type.Shortcut and watched in (
+                getattr(self, 'select_all_action', None), getattr(self, 'invert_selection_action', None)):
+            return not self.active_file_view_has_focus()
         if watched is self and event_type in (QEvent.Type.ApplicationFontChange, QEvent.Type.ThemeChange):
             self.refresh_symbolic_icons()
         if event_type == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
@@ -2996,27 +2992,11 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         self.crumb_layout.addStretch()
         QTimer.singleShot(0, lambda: self.crumb_scroll.horizontalScrollBar().setValue(self.crumb_scroll.horizontalScrollBar().maximum()))
 
-    def apply_hidden_filter(self):
-        flags = QDir.Filter.AllDirs | QDir.Filter.NoDotAndDotDot
-        if self.hidden.isChecked():
-            flags |= QDir.Filter.Hidden
-        self.filesystem.setFilter(flags)
-
-    def change_hidden(self, checked):
-        # Restored folder styles must not undo startup hiding. Only an explicit
-        # visibility change ends that override for this window.
-        self._startup_hidden_override = False
-        if getattr(self, 'bound_pane', None) is not None:
-            self.bound_pane.hidden_state = checked
-            self.sync_native_navigator_state(self.bound_pane)
-        self.remember_folder_display(self.folder, 'hidden', checked)
-        self.apply_hidden_filter()
-        if self.folder:
-            self.refresh_current_view()
-
     def refresh_current_view(self):
         if self.search_active:
             self.start_unified_search()
+        elif self.scanning and isinstance(self.worker, (Scanner, KioScanner)):
+            self.scan_queued = True
         else:
             self.scan()
 
@@ -3372,13 +3352,14 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
             if hasattr(self, tr('bound_pane')) and self.bound_pane is not None:
                 self.update_pane_path_bar(self.bound_pane)
             self.update_navigation()
-            self.settings.setValue('folder', folder)
+            self.settings.setValue('folder', saved_location(folder))
             self.remember_pane_folder(folder)
             self.scan()
             self.update_pane_titles()
             return
         path = Path(os.path.abspath(os.path.expanduser(folder)))
-        if not path.is_dir():
+        remote_mount = network_mount(str(path))
+        if not remote_mount and not path.is_dir():
             QMessageBox.warning(self, tr('Dossier introuvable'), tr('Ce dossier n’est pas accessible.'))
             return
         folder = str(path)
@@ -3416,15 +3397,17 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         if folder != self.folder:
             self.search.clear()
         self.folder = folder
+        self.bound_pane.network_folder = folder if remote_mount else None
         self.address.setText(folder)
         self.update_crumbs()
         if hasattr(self, tr('bound_pane')) and self.bound_pane is not None:
             self.update_pane_path_bar(self.bound_pane)
         self.update_disk_space()
-        self.settings.setValue('folder', folder)
-        index = self.filesystem.index(folder)
-        self.browser.setCurrentIndex(index)
-        self.browser.scrollTo(index)
+        self.settings.setValue('folder', saved_location(folder))
+        if not remote_mount:
+            index = self.filesystem.index(folder)
+            self.browser.setCurrentIndex(index)
+            self.browser.scrollTo(index)
         self.update_navigation()
         self.remember_pane_folder(folder)
         if hasattr(self, tr('media_profiles')):
@@ -3943,8 +3926,13 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         self.stop.setText(tr('Arrêter le chargement du dossier'))
         if self.worker:
             self.worker.deleteLater()
-        self.worker = Scanner(self.folder, self.recursive.isChecked(), self.hidden.isChecked())
+        recursive = self.recursive.isChecked()
+        self.worker = Scanner(self.folder, recursive, not recursive or self.hidden.isChecked())
         pane = self.bound_pane
+        if recursive:
+            self.release_inventory(pane)
+        else:
+            self.subscribe_inventory(pane)
         self.worker.initial.connect(lambda rows, p=pane: self.run_in_pane_silent(p, self.set_initial_listing, rows))
         self.worker.listed.connect(lambda rows, p=pane: self.queue_preliminary(p, rows))
         self.worker.resolved.connect(lambda rows, p=pane: self.queue_resolved(p, rows))
@@ -4012,8 +4000,10 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         self.recursive.setEnabled(False)
         if self.worker:
             self.worker.deleteLater()
-        self.worker = KioScanner(self.folder, self.hidden.isChecked())
+        self.scan_queued = False
+        self.worker = KioScanner(self.folder, True)
         pane = self.bound_pane
+        self.subscribe_inventory(pane)
         self.worker.listed.connect(lambda rows, p=pane, w=self.worker: self.accept_kio_listing(p, w, rows))
         self.worker.notice.connect(self.notices.append)
         self.worker.finished.connect(self.pane_callback(self.finished))
@@ -4070,7 +4060,7 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         QTimer.singleShot(0, drain)
 
     def set_initial_listing(self, rows):
-        """Publish a stable, sorted directory inventory in a single paint."""
+        """Publish small folders atomically and larger ones in bounded batches."""
         model = self.model
         prepared = list(rows)
         for row in prepared:
@@ -4079,6 +4069,20 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
                                             if any((path == row.path and signature == row.file_signature
                                                     for path, signature in group[tr('files')]))), 0)
                 self.apply_personal_label(row)
+        if not self.scanning:
+            model.hidden_rows.clear()
+            model.complete_inventory = False
+        if model.complete_inventory:
+            model.deferred_media.update(r.path for r in prepared
+                                        if r.is_hidden and r.media_type in ('video', 'audio', 'image'))
+        if model.complete_inventory and not self.bound_pane.hidden_state:
+            model.hidden_rows.update((row.path, row) for row in prepared if row.is_hidden)
+            prepared = [row for row in prepared if not row.is_hidden]
+        if self.scanning and model.complete_inventory and model.rows:
+            model.add_preliminary(prepared)
+            self.update_empty_state()
+            self.schedule_scan_summary()
+            return
         model.beginResetModel()
         model.rows = prepared
         model.preliminary = {
@@ -4159,13 +4163,16 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         if not candidates or self.closing:
             return
         visible = self.visible_duration_paths(pane, candidates)
+        deferred = getattr(getattr(pane, 'model', None), 'deferred_media', set())
         for worker in tuple(self._duration_workers):
             if worker.pane_id == id(pane) and not worker.isInterruptionRequested():
-                worker.queue.add(candidates, visible)
+                worker.queue.add(candidates, visible, deferred)
                 if len(candidates) > 8:
                     worker.avoid_baloo = True
                 return
         worker = DurationLookupWorker(candidates, id(pane), visible, self)
+        if deferred:
+            worker.queue.defer(deferred.intersection(candidates))
         self._duration_workers.append(worker)
         worker.found.connect(lambda path, signature, values, p=pane: self.run_in_pane_silent(p, self.apply_quick_metadata, path, signature, values))
 
@@ -4181,13 +4188,24 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         self.start_runtime_worker(worker, tr('Lecture rapide des métadonnées'))
 
     def apply_quick_metadata(self, path, signature, values):
-        try:
-            if fingerprint(path) != tuple(signature):
+        remote = getattr(getattr(self, 'bound_pane', None), 'network_folder', None)
+        if not remote or remote != self.folder:
+            try:
+                if fingerprint(path) != tuple(signature):
+                    return
+            except OSError:
                 return
-        except OSError:
+        if 'cached_row' in values:
+            self.model.restore_cached_row(values['cached_row'])
             return
-        for index in self.model.positions_for_path(path):
-            row = self.model.rows[index]
+        hidden = self.model.hidden_rows.get(path)
+        positions = [None] if hidden is not None else self.model.positions_for_path(path)
+        for index in positions:
+            row = hidden if index is None else self.model.rows[index]
+            # The worker checked the file. On a network mount compare the
+            # displayed signature without a blocking stat on the GUI thread.
+            if remote and remote == self.folder and row.file_signature != tuple(signature):
+                continue
             if row.is_dir:
                 continue
             from .metadata import duration, quantity
@@ -4218,7 +4236,7 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
                     row.sort_values[column] = value
                     row.values[column] = quantity(value, ['bit/s', 'kbit/s', 'Mbit/s', 'Gbit/s'], 1000)
                     changed.append(column)
-            if changed:
+            if changed and index is not None:
                 self.model.dataChanged.emit(self.model.index(index, min(changed)), self.model.index(index, max(changed)), [Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.UserRole])
             break
 
@@ -4317,10 +4335,17 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
             QTimer.singleShot(5, self.pane_callback(self.finished))
             return
         self.scanning = False
+        # run_in_pane copies the final scanning flag back after this callback.
+        # Do not depend on start_folder_sizes, which skips leaf directories.
+        if isinstance(self.worker, (Scanner, KioScanner)) and not self.worker.cancelled:
+            QTimer.singleShot(0, self.watch_visible_directories)
         self.update_empty_state()
         self.update_pane_titles()
         cancelled = self.worker.cancelled
+        if isinstance(self.worker, (Scanner, KioScanner)) and (cancelled or self.notices):
+            self.model.complete_inventory = False
         if isinstance(self.worker, Scanner):
+            self.bound_pane.network_folder = self.worker.folder if self.worker.network_mount else None
             for index in self.model.preliminary.values():
                 row = self.model.rows[index]
                 if row.is_video:
@@ -4438,7 +4463,6 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
             worker.deleteLater()
         worker.finished.connect(self.pane_callback(complete))
         self.start_runtime_worker(worker, tr('Calcul des dossiers'))
-        QTimer.singleShot(0, self.watch_visible_directories)
 
     def row(self, index):
         return self.model.rows[self.proxy.mapToSource(index).row()]
@@ -5365,38 +5389,6 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
     def visible_folder_snapshot(self, folder):
         return getattr(self, '_directory_inventory', {}).get(Path(folder))
 
-    def is_network_location(self, folder):
-        tr('Never poll a remote mount from the GUI thread after it disappears.')
-        try:
-            fs = bytes(QStorageInfo(str(folder)).fileSystemType()).decode(tr('ascii'), tr('ignore')).lower()
-        except (OSError, TypeError, ValueError):
-            return False
-        return any((token in fs for token in (tr('nfs'), tr('cifs'), tr('smb'), tr('sshfs'), tr('fuse'), tr('davfs'), tr('afp'), tr('9p'))))
-
-    def watch_visible_directories(self):
-        if self.closing or not hasattr(self, tr('visible_watcher')):
-            return
-        folders = set()
-        for pane in getattr(self, tr('panes'), []):
-            if not pane.folder or not Path(pane.folder).is_dir():
-                continue
-            if self.is_network_location(pane.folder):
-                continue
-            folders.add(str(Path(pane.folder).resolve()))
-        old = self.visible_watcher.directories()
-        remove = [path for path in old if path not in folders]
-        if remove:
-            self.visible_watcher.removePaths(remove)
-        add = [path for path in folders if path not in old]
-        if add:
-            self.visible_watcher.addPaths(add)
-        # Reconfiguring watches for one pane must not discard pending changes
-        # in the other. In particular, a native KIO drop may just have removed
-        # a source while its directoryChanged notification is still queued.
-        previous = self._visible_snapshots
-        self._visible_snapshots = {Path(path): previous[Path(path)] if Path(path) in previous
-                                   else self.visible_folder_snapshot(path) for path in folders}
-
     def sync_visible_directories(self):
         if self.closing:
             return
@@ -5444,14 +5436,14 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
             # otherwise neither snapshot contains that now-missing source.
             current_names = {path.name for path in current}
             for pane in self.panes:
-                if not pane.folder or Path(pane.folder).resolve() != folder:
+                if not self.watched_local_folder(pane) or Path(pane.folder).resolve() != folder:
                     continue
-                removed.update(row.path for row in pane.model.rows
+                removed.update(row.path for row in pane.model.inventory_rows()
                                if row.path.parent == Path(pane.folder)
                                and row.path.name not in current_names
                                and not row.path.exists() and not row.path.is_symlink())
             if old is None:
-                known = {row.path: row for pane in self.panes if pane.folder and Path(pane.folder).resolve() == folder for row in pane.model.rows}
+                known = {row.path: row for pane in self.panes if self.watched_local_folder(pane) and Path(pane.folder).resolve() == folder for row in pane.model.inventory_rows()}
                 changed.update(path for path, value in current.items()
                                if path not in known or not known[path].file_signature
                                or known[path].file_signature[2:] != (value[2], value[1])
@@ -5525,6 +5517,8 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         for pane in matches:
             if row.is_hidden and not pane.hidden_state:
                 pane.model.remove_paths({row.path})
+                if pane.model.complete_inventory:
+                    pane.model.hidden_rows[row.path] = row
                 self.run_in_pane(pane, self.update_summary)
                 continue
 
@@ -5751,6 +5745,10 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         if not self.closing:
             self.flush_checkpoint()
         self.closing = True
+        self.inventory_timer.stop()
+        for tab in self._tabs:
+            for pane in tab.panes:
+                self.release_inventory(pane)
         self.cancel_all_jobs()
         if self.active_job is not None:
             event.ignore()

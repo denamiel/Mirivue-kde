@@ -1,3 +1,28 @@
+# 1.2.0 — 23 décembre 2026
+
+- Corriger « Tout sélectionner » et « Inverser la sélection » dans le menu Édition, même lorsque la vue de fichiers ne détient pas le focus. Préserver les raccourcis et les champs de saisie.
+- Intégrer les évolutions et corrections des candidates RC1 et RC2 décrites ci-dessous.
+
+# 1.2.0 — candidate RC2
+
+- Réinscrire les dossiers locaux après chargement, y compris en mode récursif.
+- Retirer les mots de passe des URL enregistrées et nettoyer les anciennes préférences.
+- Réduire les accès synchrones aux montages réseau et déclarer KIO 6.21 dans CMake.
+- Réserver les publications automatiques GitHub et COPR aux versions stables.
+
+# 1.2.0 — candidate RC1
+
+- Isoler la sortie du service KIO, temporiser les relances et rétablir les abonnements après interruption.
+- Relire les dossiers partagés sans réutiliser un résultat potentiellement périmé.
+- Préserver les commandes du panneau actif et les métadonnées reçues pendant un masquage.
+- Retirer les mots de passe des messages de progression et d’erreur des recherches distantes.
+- Exiger KIO 6.21 pour le navigateur natif sous Fedora comme sous Debian.
+
+- Ctrl+H agit indépendamment dans chaque panneau et s’applique aussi pendant un chargement. Les nouveaux onglets tiennent compte du choix explicite après le démarrage.
+- Les dossiers ordinaires conservent les éléments masqués hors de la liste des opérations. Les aperçus et les recherches de durée attendent leur affichage.
+- Un processus KIO persistant dessert les panneaux, les instantanés et les recherches distantes. Les grands dossiers apparaissent par lots et les notifications KIO complètent la surveillance locale.
+- Les diagnostics signalent le recours au navigateur de secours. Le paquet Fedora contrôle également les bibliothèques des vues natives.
+
 # 1.0.8 — 9 décembre 2026
 
 - Mirivue KDE démarre avec les dépendances Python de la distribution, même si une version incompatible de PySide6 est installée dans le dossier utilisateur.

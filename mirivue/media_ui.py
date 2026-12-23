@@ -554,12 +554,14 @@ class MediaMixin:
                                        (column != 0 and column not in definitions[name]))
         self.schedule_pane_column_save(self.bound_pane)
         if save and self.folder:
-            self.media_profiles[str(self.folder)] = name
+            from .settings_privacy import saved_location
+            self.media_profiles[saved_location(str(self.folder))] = name
             library.write(self.settings, tr('media-profiles'), self.media_profiles)
         self.show_activity_message(tr('Configuration de colonnes : ') + name, 4000)
 
     def restore_media_profile(self, folder):
-        name = self.media_profiles.get(str(folder))
+        from .settings_privacy import saved_location
+        name = self.media_profiles.get(saved_location(str(folder)))
         if name:
             self.apply_media_profile(name, False)
 

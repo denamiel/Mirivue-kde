@@ -99,6 +99,18 @@ class TestInventory(unittest.TestCase):
         with patch('mirivue.app.fingerprint',return_value=(1,2,3)):
             Window.thumbnail_ready(SimpleNamespace(model=model),path,(1,2,3),bytes(data))
         self.assertIn(path,model.thumbnails);self.assertEqual(model.rows.visits,0)
+    def test_network_metadata_uses_displayed_signature_without_stat(self):
+        model = self.model(1)
+        row = model.rows[0]
+        row.file_signature = (1, 2, 3, 4)
+        window = SimpleNamespace(model=model, folder='/inventaire',
+                                 bound_pane=SimpleNamespace(network_folder='/inventaire'))
+        with patch('mirivue.app.fingerprint', side_effect=AssertionError('GUI stat')):
+            Window.apply_quick_metadata(window, row.path, (1, 2, 3, 5), {'duration': 7})
+            self.assertEqual(row.sort_values[2], -1)
+            Window.apply_quick_metadata(window, row.path, row.file_signature, {'duration': 42})
+            self.assertEqual(row.sort_values[2], 42)
+
     def test_stale_results_do_not_change_the_model(self):
         model=self.model(2)
         with patch('mirivue.app.fingerprint',return_value=(9,9,9)):
@@ -119,7 +131,7 @@ class TestFilterChanges(unittest.TestCase):
     def test_legacy_qt_fallback_keeps_filtering_correct(self):
         model=VideoModel();model.add_preliminary([video(1),video(2)])
         proxy=FileSortProxy();proxy.setSourceModel(model)
-        with patch.object(FileSortProxy,'endFilterChange',None):
+        with patch.object(FileSortProxy,'endFilterChange',None,create=True):
             proxy.set_name_filter('film-2')
         self.assertEqual(proxy.rowCount(),1);self.assertEqual(proxy.index(0,0).data(),'film-2.mkv')
 

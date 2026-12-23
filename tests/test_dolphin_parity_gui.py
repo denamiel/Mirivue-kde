@@ -87,6 +87,75 @@ class TestDolphinParity(unittest.TestCase):
         self.patcher.stop()
         self.temporary.cleanup()
 
+    def test_edit_menu_selection_does_not_depend_on_file_view_focus(self):
+        window = self.window
+        target = self.folders[1]
+        (target / 'other.txt').write_text('test')
+        (target / 'subfolder').mkdir()
+        window.set_split_view(True, navigate_new=False)
+        left, right = window.panes
+        window.run_in_pane(right, window.navigate, str(target))
+        self.settle()
+        window.activate_pane(right)
+        window.menu_visibility.action.setChecked(True)
+        edit_menu = window.main_menus['edit']
+        bar = window.menuBar()
+
+        def selected(pane):
+            return {index.data() for index in
+                    pane.content_stack.currentWidget().selectionModel().selectedRows()}
+
+        def click_menu(action):
+            window.filter_panel.show()
+            window.quick_filter.clear()
+            window.quick_filter.setFocus()
+            self.app.processEvents()
+            self.assertFalse(window.active_file_view_has_focus())
+            self.assertTrue(action.isEnabled())
+            QTest.mouseClick(bar, Qt.MouseButton.LeftButton,
+                             pos=bar.actionGeometry(edit_menu.menuAction()).center())
+            QTest.qWait(20)
+            self.assertTrue(edit_menu.isVisible())
+            QTest.mouseClick(edit_menu, Qt.MouseButton.LeftButton,
+                             pos=edit_menu.actionGeometry(action).center())
+            self.app.processEvents()
+
+        other_selection = selected(left)
+        for mode in (0, 1, 2):
+            with self.subTest(mode=mode):
+                window.change_view(mode)
+                self.app.processEvents()
+                view = window.active_view()
+                view.clearSelection()
+                click_menu(window.select_all_action)
+                self.assertEqual(selected(right), {'note.txt', 'other.txt', 'subfolder'})
+                self.assertEqual(selected(left), other_selection)
+                click_menu(window.invert_selection_action)
+                self.assertEqual(selected(right), set())
+                self.assertEqual(selected(left), other_selection)
+
+        # A configurable keyboard shortcut must still stay out of an editor.
+        window.quick_filter.setText('note')
+        window.quick_filter.setFocus()
+        self.app.processEvents()
+        window.active_view().clearSelection()
+        QTest.keyClick(window.quick_filter, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+        self.assertEqual(window.quick_filter.selectedText(), 'note')
+        self.assertEqual(selected(right), set())
+        window.apply_shortcut_bindings({'select-all': 'Ctrl+Alt+A'})
+        QTest.keyClick(window.quick_filter, Qt.Key.Key_A,
+                       Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)
+        self.assertEqual(selected(right), set())
+        window.quick_filter.clear()
+        view = window.active_view()
+        view.setFocus()
+        self.app.processEvents()
+        self.assertTrue(window.active_file_view_has_focus())
+        QTest.keyClick(self.app.focusWidget(), Qt.Key.Key_A,
+                       Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)
+        self.assertEqual(selected(right), {'note.txt', 'other.txt', 'subfolder'})
+        self.assertEqual(selected(left), other_selection)
+
     def test_common_style_ignores_but_preserves_old_folder_overrides(self):
         target = str(self.folders[1])
         old = {target: {'mode': 1, 'hidden': False, 'previews': False}}
@@ -348,6 +417,9 @@ class TestDolphinParity(unittest.TestCase):
     def test_hidden_last_and_sorting_modes_apply_in_all_three_views(self):
         for name in ('A10', 'a2', '.hidden'):
             (self.folders[0]/name).write_text('file')
+        # The fixture changed on disk after the first inventory.
+        self.window.scan()
+        self.settle()
         self.window.hidden.setChecked(True)
         self.settle()
         for mode in (0, 1, 2):

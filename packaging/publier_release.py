@@ -1,6 +1,5 @@
 """Publish Arch assets only from fully validated, protected main commits."""
 import argparse
-import ast
 import hashlib
 import json
 import os
@@ -35,6 +34,8 @@ def version_key(value):
 
 def plan(sha, version):
     version_key(version)
+    if "-" in version:
+        return None
     branch = api('branches/main')
     if not branch['protected'] or branch['commit']['sha'] != sha:
         raise ValueError('Only the current protected main commit may publish')
@@ -122,15 +123,14 @@ def main():
     parser.add_argument('action', choices=('plan', 'publish'))
     parser.add_argument('--directory', default='dist')
     args = parser.parse_args()
+    from stable_channel import stable_version
+    version = stable_version(Path.cwd())
     if args.action == 'plan':
         sha = os.environ['GITHUB_SHA']
         event_sha = os.environ.get('EVENT_SHA') or sha
-        if event_sha != sha:
+        if event_sha != sha or version is None:
             value = None
         else:
-            tree = ast.parse(Path('mirivue/__init__.py').read_text())
-            version = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
-                and any(isinstance(t, ast.Name) and t.id == '__version__' for t in n.targets))
             value = plan(sha, version)
         Path('release-plan.json').write_text(json.dumps(value))
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
@@ -138,7 +138,10 @@ def main():
             if value:
                 output.write('arch_run=' + str(value['arch_run']) + '\n')
     else:
-        publish(json.loads(Path('release-plan.json').read_text()), args.directory)
+        expected = json.loads(Path('release-plan.json').read_text())
+        if version is None or expected['version'] != version:
+            raise ValueError('Refusing automatic publication outside the stable channel')
+        publish(expected, args.directory)
 
 
 if __name__ == '__main__':

@@ -2,7 +2,7 @@
 
 Base auditée : **1.0.0-beta.6**, main `faa828e0929dd91d3fe439a05b25048e7ebbe38b`.
 Version stable précédente : **1.0.1**, publiée.
-Candidat correctif préparé : **1.0.8**, prévention des conflits entre le PySide6 utilisateur et Qt au démarrage.
+La version 1.2.0 est préparée à partir des sources exactes de la RC2 (COPR testing, compilation 11528818), avec la correction du menu Édition et les derniers correctifs de qualification. La publication reste conditionnée à la réussite du circuit protégé. Les critères historiques ci-dessous concernent la série 1.0.
 La publication suit les contrôles GitHub et le circuit protégé existant.
 Bilan daté et preuves : [audit stable](docs/AUDIT-STABLE.md) et [qualification 1.0](docs/VALIDATION-1.0.md).
 

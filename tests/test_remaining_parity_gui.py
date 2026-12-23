@@ -74,6 +74,9 @@ class TestRemainingParity(unittest.TestCase):
 
     def test_hidden_members_have_a_native_painting_role_in_all_views(self):
         root = self.hidden_files()
+        # The fixture changed on disk after the first inventory.
+        self.window.scan()
+        self.settle()
         self.window.hidden.setChecked(True)
         self.settle()
         for row in self.window.model.rows:

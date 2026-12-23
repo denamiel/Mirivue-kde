@@ -318,32 +318,19 @@ class PlatformServices:
             return False
         return bool(QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))))
 
-    def list_kio_location(self, location: str, cancelled=None) -> list[dict] | None:
-        """The shared KCoreDirLister backend, with bounded cancellable lifetime."""
+    def inventory_batches(self, location, cancelled, changed=None):
+        from .inventory import inventory
         tool = self.tool_path('mirivue-kio-list')
         if not tool or not str(location).strip():
-            return None
+            raise OSError('Inventaire KIO indisponible')
+        yield from inventory.batches(tool, location, cancelled, changed)
+
+    def list_kio_location(self, location: str, cancelled=None) -> list[dict] | None:
         cancelled = cancelled or (lambda: False)
-        if cancelled():
-            return None
         try:
-            with subprocess.Popen([tool, str(location)], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
-                started = time.monotonic()
-                while True:
-                    if cancelled() or time.monotonic() - started > 30:
-                        process.kill()
-                        process.communicate()
-                        return None
-                    try:
-                        output, _error = process.communicate(timeout=0.05)
-                        break
-                    except subprocess.TimeoutExpired:
-                        continue
-                if process.returncode or not output.strip():
-                    return None
-                payload = json.loads(output.splitlines()[-1])
-                return payload.get('entries', []) if payload.get('ok') else None
-        except (OSError, ValueError):
+            rows = [item for batch in self.inventory_batches(location, cancelled) for item in batch]
+            return None if cancelled() else rows
+        except OSError:
             return None
 
     def _update_kio_undo_state(self, available, text):

@@ -1,7 +1,12 @@
 # Mirivue KDE
 
 Gestionnaire de fichiers multimédia à deux panneaux pour KDE Plasma.
-Version corrective préparée : **1.0.8**.
+Version stable préparée : **1.2.0**, disponible après réussite du circuit de publication. Les commandes de sélection du menu Édition agissent sur le panneau actif, sans perturber les raccourcis ni les champs de saisie.
+
+En vue scindée, Ctrl+H change la visibilité des fichiers cachés dans le panneau actif. Les autres panneaux conservent leur choix pendant la navigation. Les styles propres à un dossier restent prioritaires lorsqu’ils sont activés. Les nouveaux panneaux utilisent la dernière préférence commune, sous réserve du masquage au démarrage.
+
+Les dossiers ordinaires sont chargés par lots via un service KIO persistant. Une fois les entrées reçues, Ctrl+H ne relance aucun inventaire. Les recherches et parcours récursifs continuent à recalculer leur périmètre.
+
 Le lanceur évite les conflits entre un PySide6 installé dans le dossier utilisateur et les bibliothèques Qt de KDE.
 La disponibilité des paquets dépend des publications réussies dans les dépôts ci-dessous.
 
