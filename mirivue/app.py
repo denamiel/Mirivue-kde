@@ -2323,6 +2323,12 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         # their native ShortcutOverride handling and their own Select All.
         self.addAction(self.select_all_action)
         self.invert_selection_action = add_menu_action('invert-selection', tr('Inverser la sélection'), tr('Ctrl+Shift+A'), self.invert_active_selection, edit_menu, 'edit-select-invert')
+        # Only keyboard shortcuts require file-view focus. An explicit menu
+        # activation targets the active pane even while the menu or an editor
+        # owns focus. Keep a single configurable QAction per command.
+        from .native_events import install_event_gate
+        for action in (self.select_all_action, self.invert_selection_action):
+            install_event_gate(action, self, (QEvent.Type.Shortcut,))
         self.quick_filter_action = add_menu_action('filter', tr('Filtrer le dossier affiché'), tr('Ctrl+I'), self.show_quick_filter, edit_menu, 'view-filter')
         self.permanent_delete_action = add_menu_action('delete-permanent', tr('Supprimer définitivement…'), tr('Shift+Delete'), lambda: self.delete_selected(tr('permanent')), file_menu, 'edit-delete')
         self.zoom_in_action = add_menu_action('zoom-in', tr('Agrandir'), tr('Ctrl++'), lambda: self.zoom_active_view(1), view_menu, 'zoom-in')
@@ -2471,12 +2477,9 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         return False
 
     def select_all_active_files(self):
-        if self.active_file_view_has_focus():
-            self.active_view().selectAll()
+        self.select_all_items()
 
     def invert_active_selection(self):
-        if not self.active_file_view_has_focus():
-            return
         selection = self.active_view().selectionModel()
         for row in range(self.proxy.rowCount()):
             index = self.proxy.index(row, 0)
@@ -2744,6 +2747,9 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
 
     def eventFilter(self, watched, event):
         event_type = event.type()
+        if event_type == QEvent.Type.Shortcut and watched in (
+                getattr(self, 'select_all_action', None), getattr(self, 'invert_selection_action', None)):
+            return not self.active_file_view_has_focus()
         if watched is self and event_type in (QEvent.Type.ApplicationFontChange, QEvent.Type.ThemeChange):
             self.refresh_symbolic_icons()
         if event_type == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
