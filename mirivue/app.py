@@ -2322,10 +2322,9 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         # their native ShortcutOverride handling and their own Select All.
         self.addAction(self.select_all_action)
         self.invert_selection_action = add_menu_action('invert-selection', tr('Inverser la sélection'), tr('Ctrl+Shift+A'), self.invert_active_selection, edit_menu, 'edit-select-invert')
-        # Apply the focus guard only to shortcuts, not explicit menu clicks.
-        from .native_events import install_event_gate
+        # QAction is not a QWidget: filter its shortcut event directly.
         for action in (self.select_all_action, self.invert_selection_action):
-            install_event_gate(action, self, (QEvent.Type.Shortcut,))
+            action.installEventFilter(self)
         self.quick_filter_action = add_menu_action('filter', tr('Filtrer le dossier affiché'), tr('Ctrl+I'), self.show_quick_filter, edit_menu, 'view-filter')
         self.permanent_delete_action = add_menu_action('delete-permanent', tr('Supprimer définitivement…'), tr('Shift+Delete'), lambda: self.delete_selected(tr('permanent')), file_menu, 'edit-delete')
         self.zoom_in_action = add_menu_action('zoom-in', tr('Agrandir'), tr('Ctrl++'), lambda: self.zoom_active_view(1), view_menu, 'zoom-in')
