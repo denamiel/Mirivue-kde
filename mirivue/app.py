@@ -68,7 +68,6 @@ from .renaming import PRESETS, batch_names, prepare_names, external_command, fin
 from .execution import is_executable_text_file
 from .organization import OrganizationMixin
 from .background_listing import RecursiveSearchWorker, KioRemoteSearchWorker, listed_media_entry, FolderSizeWorker
-from . import __version__
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 def mirivue_settings():
@@ -2323,9 +2322,7 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         # their native ShortcutOverride handling and their own Select All.
         self.addAction(self.select_all_action)
         self.invert_selection_action = add_menu_action('invert-selection', tr('Inverser la sélection'), tr('Ctrl+Shift+A'), self.invert_active_selection, edit_menu, 'edit-select-invert')
-        # Only keyboard shortcuts require file-view focus. An explicit menu
-        # activation targets the active pane even while the menu or an editor
-        # owns focus. Keep a single configurable QAction per command.
+        # Apply the focus guard only to shortcuts, not explicit menu clicks.
         from .native_events import install_event_gate
         for action in (self.select_all_action, self.invert_selection_action):
             install_event_gate(action, self, (QEvent.Type.Shortcut,))
