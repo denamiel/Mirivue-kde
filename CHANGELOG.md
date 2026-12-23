@@ -1,3 +1,7 @@
+# 1.0.9 — 23 décembre 2026
+
+- Corrige les commandes « Tout sélectionner » et « Inverser la sélection » du menu Édition, même lorsque la liste des fichiers n'a pas le focus. Les raccourcis et les champs de saisie conservent leur comportement.
+
 # 1.0.8 — 9 décembre 2026
 
 - Mirivue KDE démarre avec les dépendances Python de la distribution, même si une version incompatible de PySide6 est installée dans le dossier utilisateur.
