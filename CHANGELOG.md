@@ -3,14 +3,14 @@
 - Corriger « Tout sélectionner » et « Inverser la sélection » dans le menu Édition, même lorsque la vue de fichiers ne détient pas le focus. Préserver les raccourcis et les champs de saisie.
 - Intégrer les évolutions et corrections des candidates RC1 et RC2 décrites ci-dessous.
 
-# 1.2.0 — candidate RC2
+### Évolutions de la candidate RC2
 
 - Réinscrire les dossiers locaux après chargement, y compris en mode récursif.
 - Retirer les mots de passe des URL enregistrées et nettoyer les anciennes préférences.
 - Réduire les accès synchrones aux montages réseau et déclarer KIO 6.21 dans CMake.
 - Réserver les publications automatiques GitHub et COPR aux versions stables.
 
-# 1.2.0 — candidate RC1
+### Évolutions de la candidate RC1
 
 - Isoler la sortie du service KIO, temporiser les relances et rétablir les abonnements après interruption.
 - Relire les dossiers partagés sans réutiliser un résultat potentiellement périmé.
