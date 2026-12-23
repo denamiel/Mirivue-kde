@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import os
 import threading
+import time
 import unittest
 
 from mirivue.inventory import Inventory
@@ -65,6 +66,26 @@ class TestInventory(unittest.TestCase):
         self.assertEqual(len({r['url'] for r in rows}), 4)
         self.assertFalse(self.service.watches)
         self.assertFalse(self.service.requests)
+
+    def test_native_watch_reports_add_and_remove_details(self):
+        flag = threading.Event()
+        list(self.batches(self.root, flag))
+        # Wait until the temporary early-notification guard is retired.
+        time.sleep(2)
+        self.service.take_changes(flag)
+        path = self.root / 'événement '
+        path.touch()
+        self.assertTrue(flag.wait(8))
+        added = self.service.take_changes(flag)
+        self.assertIsNotNone(added)
+        self.assertTrue(any(row['op'] == 'add' and row['after']['realName'] == path.name
+                            for row in added), added)
+        path.unlink()
+        self.assertTrue(flag.wait(8))
+        removed = self.service.take_changes(flag)
+        self.assertIsNotNone(removed)
+        self.assertTrue(any(row['op'] == 'remove' and row['before']['realName'] == path.name
+                            for row in removed), removed)
 
     def test_watch_and_release(self):
         changed = threading.Event()
@@ -132,6 +153,37 @@ class TestInventory(unittest.TestCase):
 
 
 class TestProtocol(unittest.TestCase):
+    def test_delta_backlog_is_atomic_and_invalidates_on_loss(self):
+        from mirivue.inventory import MAX_PENDING_CHANGES
+        service = Inventory()
+        first, second = threading.Event(), threading.Event()
+        service.watches = {'first': first, 'second': second}
+        service.pending_changes = {'first': [], 'second': []}
+        item = {'url': 'file:///tmp/exact%20', 'realName': 'exact '}
+        event = {'op': 'add', 'after': item}
+        with service.lock:
+            service._notify_change('first', [event])
+        self.assertTrue(first.is_set())
+        self.assertFalse(second.is_set())
+        self.assertEqual(service.take_changes(first), [event])
+        self.assertFalse(first.is_set())
+        self.assertEqual(service.take_changes(second), [])
+        with service.lock:
+            service._notify_change('first', [event])
+            service._notify_change('first')  # .hidden, redirection or guard
+            service._notify_change('first', [event])
+        self.assertIsNone(service.take_changes(first))
+        with service.lock:
+            for _ in range(MAX_PENDING_CHANGES // 256 + 1):
+                service._notify_change('first', [event] * 256)
+        self.assertIsNone(service.take_changes(first))
+        with service.lock:
+            service._notify_change('first', [{'op': 'refresh', 'before': item}])
+        self.assertIsNone(service.take_changes(first))
+        service.close()
+        self.assertTrue(second.is_set())
+        self.assertIsNone(service.take_changes(second))
+
     def test_noise_between_batches_does_not_break_subscription(self):
         with TemporaryDirectory() as tmp:
             tool = Path(tmp) / 'service'

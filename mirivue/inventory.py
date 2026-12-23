@@ -9,6 +9,9 @@ import threading
 import time
 
 
+MAX_PENDING_CHANGES = 4096
+
+
 class Inventory:
     def __init__(self):
         self.lock = threading.Lock()
@@ -16,6 +19,8 @@ class Inventory:
         self.process = None
         self.requests = {}
         self.watches = {}
+        # None means the baseline must be refreshed, never apply a partial delta.
+        self.pending_changes = {}
         self.failures = 0
         self.retry_at = 0
         self.started = 0
@@ -27,6 +32,51 @@ class Inventory:
     def subscribed(self, changed):
         with self.lock:
             return changed in self.watches.values()
+
+    def take_changes(self, changed):
+        """Atomically drain changes for this subscription, or None to refresh."""
+        with self.lock:
+            for key, flag in self.watches.items():
+                if flag is changed:
+                    pending = self.pending_changes.get(key)
+                    self.pending_changes[key] = []
+                    flag.clear()
+                    return pending
+            changed.clear()
+            return None
+
+    @staticmethod
+    def _valid_delta(entries):
+        if not isinstance(entries, list) or not entries or len(entries) > 256:
+            return False
+        for row in entries:
+            if not isinstance(row, dict):
+                return False
+            op = row.get('op')
+            fields = {'add': ('after',), 'remove': ('before',),
+                      'refresh': ('before', 'after')}.get(op) if isinstance(op, str) else None
+            if fields is None:
+                return False
+            for field in fields:
+                item = row.get(field)
+                if (not isinstance(item, dict) or not isinstance(item.get('url'), str)
+                        or not item['url'] or not isinstance(item.get('realName'), str)
+                        or item['realName'] in ('', '.', '..', '.hidden')):
+                    return False
+        return True
+
+    def _notify_change(self, key, entries=None):
+        """Called under self.lock. Bound the backlog; overflow is invalidation."""
+        flag = self.watches.get(key)
+        if flag is None:
+            return
+        pending = self.pending_changes.get(key)
+        if (entries is None or pending is None or not self._valid_delta(entries)
+                or len(pending) + len(entries) > MAX_PENDING_CHANGES):
+            self.pending_changes[key] = None
+        else:
+            pending.extend(entries)
+        flag.set()
 
     def _write(self, process, outbox):
         # The GUI can retire a pane even while a remote worker is stalled.
@@ -54,7 +104,7 @@ class Inventory:
                     continue
                 key = event['id']
                 kind = event.get('event')
-                if kind not in ('changed', 'done', 'error', 'items'):
+                if kind not in ('changed', 'delta', 'done', 'error', 'items'):
                     continue
                 if kind == 'items' and (not isinstance(event.get('entries'), list)
                                         or not all(isinstance(row, dict) for row in event['entries'])):
@@ -62,12 +112,12 @@ class Inventory:
                 with self.lock:
                     if process is not self.process:
                         return
-                    if event['event'] == 'changed':
-                        if key in self.watches:
-                            self.watches[key].set()
+                    if event['event'] in ('changed', 'delta'):
+                        self._notify_change(key, event.get('entries') if kind == 'delta' else None)
                     elif key in self.requests:
                         self.requests[key].put(event)
                     elif event['event'] == 'error' and key in self.watches:
+                        self.pending_changes.pop(key, None)
                         self.watches.pop(key).set()
         except (OSError, ValueError, KeyError, TypeError):
             pass
@@ -95,6 +145,7 @@ class Inventory:
         for changed in self.watches.values():
             changed.set()
         self.watches.clear()
+        self.pending_changes.clear()
 
     def close(self):
         with self.lock:
@@ -108,6 +159,7 @@ class Inventory:
             for key, flag in list(self.watches.items()):
                 if flag is changed:
                     del self.watches[key]
+                    self.pending_changes.pop(key, None)
                     self._send(id=key, cancel=True)
 
     def batches(self, tool, location, cancelled, changed=None):
@@ -133,6 +185,7 @@ class Inventory:
                     self.requests[key] = inbox
                     if changed is not None:
                         self.watches[key] = changed
+                        self.pending_changes[key] = []
                     self._send(id=key, url=str(location), watch=changed is not None)
                     break
             time.sleep(min(delay, 0.05))
@@ -159,6 +212,7 @@ class Inventory:
             with self.lock:
                 if self.requests.pop(key, None) is not None and not complete:
                     self.watches.pop(key, None)
+                    self.pending_changes.pop(key, None)
                     self._send(id=key, cancel=True)
 
 

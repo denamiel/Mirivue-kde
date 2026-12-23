@@ -140,7 +140,37 @@ public:
             lister->setRequestMimeTypeWhileListing(false);
         }
         auto changed = [=] {
-            if (lister->property("listed").toBool()) sendEvent(id, "changed");
+            if (active.value(id) == lister && lister->property("listed").toBool())
+                sendEvent(id, "changed");
+        };
+        // Events that arrive during an independent shared snapshot cannot be
+        // ordered relative to that baseline. Send an invalidation instead.
+        auto delta = [=](const QJsonArray &entries) {
+            if (active.value(id) != lister || !lister->property("listed").toBool()) return;
+            if (snapshots.contains(id)) { changed(); return; }
+            for (const auto &value : entries) {
+                const auto row = value.toObject();
+                for (const auto key : {"before", "after"}) {
+                    const auto item = row.value(key).toObject();
+                    if (item.isEmpty()) continue;
+                    const auto name = item.value("realName").toString();
+                    const QUrl itemUrl(item.value("url").toString());
+                    if (name.isEmpty() || name == "." || name == ".." ||
+                        name == ".hidden" || !itemUrl.isValid() || itemUrl.scheme().isEmpty()) {
+                        changed();
+                        return;
+                    }
+                }
+            }
+            if (!entries.isEmpty()) sendEvent(id, "delta", entries);
+        };
+        auto itemDelta = [=](const KFileItemList &items, const char *op, const char *key) {
+            if (items.size() > 256) { changed(); return; }
+            QJsonArray entries;
+            for (const auto &item : items)
+                entries.append(QJsonObject{{"op", QString::fromLatin1(op)},
+                                           {QString::fromLatin1(key), serializeItem(item)}});
+            delta(entries);
         };
         if (url.isLocalFile()) {
             // Cover the interval before the KDirWatch backend is armed.
@@ -148,8 +178,21 @@ public:
             connect(guard, &QFileSystemWatcher::directoryChanged, lister, changed);
             QTimer::singleShot(1500, guard, &QObject::deleteLater);
         }
-        connect(lister, &KCoreDirLister::itemsDeleted, this, changed);
-        connect(lister, &KCoreDirLister::refreshItems, this, changed);
+        connect(lister, &KCoreDirLister::itemsDeleted, this, [=](const KFileItemList &items) {
+            itemDelta(items, "remove", "before");
+        });
+        connect(lister, &KCoreDirLister::refreshItems, this,
+                [=](const QList<std::pair<KFileItem, KFileItem>> &items) {
+            if (items.size() > 256) { changed(); return; }
+            QJsonArray entries;
+            for (const auto &pair : items)
+                entries.append(QJsonObject{{"op", "refresh"}, {"before", serializeItem(pair.first)},
+                                           {"after", serializeItem(pair.second)}});
+            delta(entries);
+        });
+        connect(lister, &KCoreDirLister::clear, this, changed);
+        connect(lister, &KCoreDirLister::clearDir, this, changed);
+        connect(lister, &KCoreDirLister::redirection, this, changed);
         auto publish = [id](const KFileItemList &items) {
             QJsonArray batch;
             for (const auto &item : items) {
@@ -162,7 +205,7 @@ public:
             if (!batch.isEmpty()) sendEvent(id, "items", batch);
         };
         connect(lister, &KCoreDirLister::newItems, this, [=](const KFileItemList &items) {
-            if (lister->property("listed").toBool()) changed();
+            if (lister->property("listed").toBool()) itemDelta(items, "add", "after");
             else if (!shared) publish(items);
         });
         connect(lister, qOverload<>(&KCoreDirLister::completed), this, [=] {

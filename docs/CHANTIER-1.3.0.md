@@ -4,7 +4,7 @@ Base : sources exactes de la 1.2.0 RC2, promues après qualification dans la PR 
 
 ## Étapes et critères d'acceptation
 
-1. **Inventaires ponctuels** : KIO::listDir indépendant et progressif, sans lister persistant ni surveillance pour les demandes sans abonnement. Vérifier fichiers cachés, .hidden, liens cassés, espaces terminaux, annulation et concurrence. (Changement initial à valider.)
+1. **Inventaires ponctuels** : KIO::listDir indépendant et progressif, sans lister persistant ni surveillance pour les demandes sans abonnement. Vérifier fichiers cachés, .hidden, liens cassés, espaces terminaux, annulation et concurrence. (Validé Fedora et Arch, trois passes intégrales.)
 2. **Événements KCoreDirLister** : transporter et appliquer les créations, suppressions et paires de rafraîchissement, en conservant les identités exactes, la sélection, la visibilité par panneau et les métadonnées. Invalidations complètes en cas de perte d'événement, changement .hidden, redirection, rupture de service ou incohérence. Tester les modifications simultanées et les notifications pendant les chargements.
 3. **Surveillance** : supprimer la surveillance Qt redondante seulement lorsqu'un abonnement KIO fiable est établi pour le même dossier ; conserver le secours en mode récursif, panne/redémarrage et phases de transition. Mesurer les abonnements et inventaires redondants ; aucune mutation perdue.
 4. **Arborescence** : évaluer KDirModel et KDirSortFilterProxyModel natifs, synchronisation panneau/arbre, expansion paresseuse, visibilité et navigation distante, sans modifier la sémantique du panneau de fichiers.
@@ -15,5 +15,7 @@ Base : sources exactes de la 1.2.0 RC2, promues après qualification dans la PR 
 
 - Rebaser ou réconcilier la branche avec la 1.2.0 stable exacte après publication ; jamais de contournement de protection.
 - Donner à la préversion une identité cohérente (application, Python, AppStream, RPM, Debian, Arch), RPM Version 1.3.0 et Release 0.x permettant la progression puis le passage à la stable. Vérifier que les gardes stables refusent la préversion.
-- Valider les tests natifs, graphiques et réseau, Fedora 44/45, puis la qualification complète ; ne publier les RPM signés que dans pdenams/Mirivue-kde-testing. Ne modifier ni main, ni publication, ni le dépôt stable COPR ou Pacman, ni Mirivue GNOME.
+- Valider les tests natifs, graphiques et réseau, Fedora 44/45, puis la qualification complète ; ne publier les RPM signés que dans pdenams/Mirivue-kde-testing, uniquement Fedora 45 x86_64 pour les préversions (décision du 24 décembre). Fedora 44 reste pris en charge dans le circuit stable jusqu’à sa fin de support officielle. Ne modifier ni main, ni publication, ni le dépôt stable COPR ou Pacman, ni Mirivue GNOME.
 - Documenter exactement la version, les résultats et les limitations ; ne qualifier aucune étape de terminée avant les mesures et tests correspondants.
+
+Étape 2 (premier lot, à valider) : le protocole natif transmet les ajouts, suppressions et paires de rafraîchissement. Python conserve une file bornée par abonnement et invalide en cas de perte connue, lot incorrect ou saturation. Le comportement graphique de secours est conservé jusqu’à validation de l’application incrémentale des événements.
