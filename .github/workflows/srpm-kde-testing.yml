@@ -1,0 +1,41 @@
+name: SRPM KDE testing Fedora 45
+on:
+  push:
+    branches: [codex/copr-kde-testing]
+    paths: [.github/workflows/srpm-kde-testing.yml]
+permissions:
+  contents: read
+jobs:
+  srpm:
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    steps:
+      - run: dnf -y install git rpm-build python3 cpio
+      - uses: actions/checkout@v4
+        with:
+          ref: 65c51eafbb62818efc55e5bca840bf090f08f759
+          persist-credentials: false
+      - shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 65c51eafbb62818efc55e5bca840bf090f08f759
+          test "$(rpm -E %fedora)" = 45
+          PYTHONPATH=packaging python3 -c 'from pathlib import Path; from stable_channel import stable_version; assert stable_version(Path.cwd()) is None'
+          bash packaging/fedora/Preparer-Sources.sh
+          (cd packaging/fedora && sha256sum -c SOURCE.sha256)
+          mkdir testing
+          rpmbuild -bs --define "_sourcedir $PWD/packaging/fedora" --define "_srcrpmdir $PWD/testing" packaging/fedora/mirivue-kde.spec
+          test "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}' testing/*.src.rpm)" = 'mirivue-kde-1.3.0-0.1.rc1.fc45'
+          test "$(rpm --eval '%{lua:print(rpm.vercmp("1.3.0-0.1.rc1","1.2.0-1"))}')" = 1
+          test "$(rpm --eval '%{lua:print(rpm.vercmp("1.3.0-0.1.rc1","1.3.0-1"))}')" = -1
+          mkdir unpacked
+          (cd unpacked && rpm2cpio ../testing/*.src.rpm | cpio -id --quiet)
+          cmp unpacked/Mirivue-1.3.0-KDE.tar.gz packaging/fedora/Mirivue-1.3.0-KDE.tar.gz
+          cmp unpacked/mirivue-kde.spec packaging/fedora/mirivue-kde.spec
+          cd testing
+          sha256sum *.src.rpm | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mirivue-kde-testing-f45-srpm
+          path: testing/
+          if-no-files-found: error
