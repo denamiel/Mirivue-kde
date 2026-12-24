@@ -73,7 +73,11 @@ class Helper:
             if kind == "done":
                 return
             if kind == "error":
-                raise RuntimeError("inventory reported an error")
+                detail = str(event.get("error", "unknown error"))
+                secret_file = Path.home() / ".benchmark-password"
+                if secret_file.is_file():
+                    detail = detail.replace(secret_file.read_text().strip(), "[redacted]")
+                raise RuntimeError("inventory reported an error: " + detail)
             if kind == "items":
                 yield from event["entries"]
 
@@ -193,6 +197,14 @@ def main():
     args.local.mkdir()
     args.network.mkdir(exist_ok=True)
     results = {}
+    report = {"baseline": STABLE, "candidate": args.candidate_sha,
+              "kernel": os.uname().release, "cpu_count": os.cpu_count(),
+              "distro": Path("/etc/os-release").read_text(),
+              "packages": subprocess.check_output(["rpm", "-q", "kf6-kio", "qt6-qtbase",
+                                                   "kio-extras", "samba", "openssh-server"], text=True).splitlines(),
+              "results": results}
+    def save():
+        args.output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
     tools = {"stable": args.stable, "candidate": args.candidate}
     for size in (1000, 10000, 50000):
         folder = args.local / str(size)
@@ -204,6 +216,7 @@ def main():
             measure_case(f"local-{size}-{panes}-panes", {
                 version: lambda tool=tool: inventory(tool, folder.as_uri(), expected, panes)
                 for version, tool in tools.items()}, results)
+            save()
     expected = set()
     for subdir in range(16):
         folder = args.network / f"dossier-{subdir:02d}"
@@ -212,18 +225,19 @@ def main():
             name = f"média {index:02d}.txt"
             (folder / name).write_bytes(b"12345678")
             expected.add(f"{folder.name}/{name}")
+    password = (Path.home() / ".benchmark-password").read_text().strip()
     for protocol, url in (("smb", "smb://127.0.0.1/mirivue"),
-                          ("sftp", "sftp://bench@127.0.0.1" + str(args.network))):
+                          ("sftp", "sftp://bench:" + password + "@127.0.0.1" + str(args.network))):
+        # Direct smoke listing uses the exact same KIO worker and fixture for
+        # both versions; it exposes a readable protocol error before timing.
+        for version, tool in tools.items():
+            with Helper(tool) as helper:
+                folders = list(helper.rows(helper.request(url)))
+                assert len(folders) == 16, (protocol, version, len(folders))
         measure_case(protocol + "-recursive-1024", {
             version: lambda tool=tool, version=version: remote_search(tool, url, expected, version=="candidate")
             for version, tool in tools.items()}, results)
-    report = {"baseline": STABLE, "candidate": args.candidate_sha,
-              "kernel": os.uname().release, "cpu_count": os.cpu_count(),
-              "distro": Path("/etc/os-release").read_text(),
-              "packages": subprocess.check_output(["rpm", "-q", "kf6-kio", "qt6-qtbase",
-                                                   "kio-extras", "samba", "openssh-server"], text=True).splitlines(),
-              "results": results}
-    args.output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
+        save()
 
 
 if __name__ == "__main__":

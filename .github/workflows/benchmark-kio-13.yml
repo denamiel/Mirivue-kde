@@ -39,7 +39,13 @@ jobs:
         run: |
           set -euo pipefail
           useradd -m bench
-          usermod -p "$(openssl passwd -6 "$(openssl rand -hex 32)")" bench
+          # A throwaway password is confined to this loopback-only CI fixture.
+          secret="$(openssl rand -hex 24)"
+          echo "::add-mask::$secret"
+          install -m 600 -o bench -g bench /dev/null /home/bench/.benchmark-password
+          printf '%s\n' "$secret" > /home/bench/.benchmark-password
+          usermod -p "$(openssl passwd -6 "$secret")" bench
+          unset secret
           install -d -m 755 -o bench -g bench /tmp/mirivue-bench-network
           install -d -m 700 -o bench -g bench /tmp/mirivue-bench-runtime
           runuser -u bench -- mkdir -m 700 /home/bench/.ssh
@@ -51,7 +57,8 @@ jobs:
           cat >/tmp/mirivue-sshd.conf <<'EOF'
           Port 22
           ListenAddress 127.0.0.1
-          PasswordAuthentication no
+          PasswordAuthentication yes
+          HostKey /etc/ssh/ssh_host_ed25519_key
           KbdInteractiveAuthentication no
           PermitRootLogin no
           UsePAM no
@@ -61,6 +68,8 @@ jobs:
           /usr/sbin/sshd -f /tmp/mirivue-sshd.conf
           runuser -u bench -- sh -c 'ssh-keyscan -t ed25519 127.0.0.1 > /home/bench/.ssh/known_hosts'
           runuser -u bench -- ssh -o BatchMode=yes bench@127.0.0.1 true
+          printf 'ls /tmp/mirivue-bench-network\n' | runuser -u bench -- sftp -b - bench@127.0.0.1
+          rpm -ql kio-extras | grep -i sftp || true
           cat >/tmp/mirivue-smb.conf <<'EOF'
           [global]
           interfaces = lo
@@ -77,7 +86,7 @@ jobs:
         run: |
           mkdir -p "$GITHUB_WORKSPACE/bench-results"
           chown bench:bench "$GITHUB_WORKSPACE/bench-results"
-          runuser -u bench -- env XDG_RUNTIME_DIR=/tmp/mirivue-bench-runtime QT_QPA_PLATFORM=offscreen             dbus-run-session -- python3 candidate/packaging/benchmark_kio_13.py             --stable /tmp/build-stable/mirivue-kio-list --candidate /tmp/build-candidate/mirivue-kio-list             --candidate-sha "${{ github.event.pull_request.head.sha }}"             --local /tmp/mirivue-bench-local --network /tmp/mirivue-bench-network             --output "$GITHUB_WORKSPACE/bench-results/report.json"
+          runuser -u bench -- env HOME=/home/bench XDG_RUNTIME_DIR=/tmp/mirivue-bench-runtime QT_QPA_PLATFORM=offscreen             dbus-run-session -- python3 candidate/packaging/benchmark_kio_13.py             --stable /tmp/build-stable/mirivue-kio-list --candidate /tmp/build-candidate/mirivue-kio-list             --candidate-sha "${{ github.event.pull_request.head.sha }}"             --local /tmp/mirivue-bench-local --network /tmp/mirivue-bench-network             --output "$GITHUB_WORKSPACE/bench-results/report.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
