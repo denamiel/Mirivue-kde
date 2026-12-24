@@ -103,6 +103,7 @@ class TestStartupHidden(unittest.TestCase):
     def test_remote_delta_keeps_selection_and_other_rows(self):
         from PySide6.QtCore import QItemSelectionModel
         from mirivue.inventory_delta import remote_delta_row
+        from mirivue.item_presentation import map_file_index
         w = self.window
         self.settle()
         pane = w.bound_pane
@@ -118,9 +119,12 @@ class TestStartupHidden(unittest.TestCase):
         w.model.add_preliminary(rows)
         w.model.complete_inventory = True
         indexes = w.model.positions_for_path(selected['url'])
-        index = w.proxy.mapFromSource(w.model.index(indexes[0], 0))
+        index = map_file_index(w.proxy, w.model.index(indexes[0], 0))
+        self.assertTrue(index.isValid(), "Native presentation must map the selected file")
         w.table.selectionModel().select(index, QItemSelectionModel.SelectionFlag.Select |
                                        QItemSelectionModel.SelectionFlag.Rows)
+        self.assertEqual(len(w.table.selectionModel().selectedRows()), 1)
+        self.assertEqual(w.row(w.table.selectionModel().selectedRows()[0]).path, selected['url'])
         pane.hidden_state = False
         events = [{'op': 'remove', 'before': first},
                   {'op': 'refresh', 'before': selected, 'after': dict(selected, size=42)},
