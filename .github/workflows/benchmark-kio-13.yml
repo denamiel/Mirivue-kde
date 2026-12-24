@@ -1,0 +1,86 @@
+name: Mesures comparatives KIO 1.2.0 et 1.3.0
+on:
+  pull_request:
+    paths:
+      - 'native/kio-list.cpp'
+      - 'packaging/benchmark_kio_13.py'
+      - '.github/workflows/benchmark-kio-13.yml'
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.head_ref == 'codex/preparer-1-3-0-testing'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: fedora:45
+    steps:
+      - name: Préparer Fedora
+        run: |
+          dnf -y install git rpm-build python3 dnf5-plugins dbus-daemon dbus-tools kio-extras samba openssh-server openssh-clients shadow-utils openssl procps-ng
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 30d7c281af45fc3ee82796f77bf6cffe81740fb7
+          path: stable
+          persist-credentials: false
+      - name: Construire les deux moteurs natifs
+        run: |
+          dnf -y builddep candidate/packaging/fedora/mirivue-kde.spec
+          for version in stable candidate; do
+            cmake -S "$version/native" -B "/tmp/build-$version" -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIRIVUE_VIEWS_ONLY=ON
+            cmake --build "/tmp/build-$version" --target mirivue-kio-list --parallel 2
+          done
+      - name: Démarrer les serveurs de boucle locale
+        shell: bash
+        run: |
+          set -euo pipefail
+          useradd -m bench
+          usermod -p "$(openssl passwd -6 "$(openssl rand -hex 32)")" bench
+          install -d -m 755 -o bench -g bench /tmp/mirivue-bench-network
+          install -d -m 700 -o bench -g bench /tmp/mirivue-bench-runtime
+          runuser -u bench -- mkdir -m 700 /home/bench/.ssh
+          runuser -u bench -- ssh-keygen -q -t ed25519 -N '' -f /home/bench/.ssh/id_ed25519
+          runuser -u bench -- cp /home/bench/.ssh/id_ed25519.pub /home/bench/.ssh/authorized_keys
+          chmod 600 /home/bench/.ssh/authorized_keys
+          ssh-keygen -A
+          mkdir -p /run/sshd
+          cat >/tmp/mirivue-sshd.conf <<'EOF'
+          Port 22
+          ListenAddress 127.0.0.1
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitRootLogin no
+          UsePAM no
+          AllowUsers bench
+          Subsystem sftp internal-sftp
+          EOF
+          /usr/sbin/sshd -f /tmp/mirivue-sshd.conf
+          runuser -u bench -- sh -c 'ssh-keyscan -t ed25519 127.0.0.1 > /home/bench/.ssh/known_hosts'
+          runuser -u bench -- ssh -o BatchMode=yes bench@127.0.0.1 true
+          cat >/tmp/mirivue-smb.conf <<'EOF'
+          [global]
+          interfaces = lo
+          bind interfaces only = yes
+          map to guest = Bad User
+          server role = standalone server
+          [mirivue]
+          path = /tmp/mirivue-bench-network
+          guest ok = yes
+          read only = yes
+          EOF
+          smbd -D -s /tmp/mirivue-smb.conf
+      - name: Mesures locales et SMB/SFTP comparables
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/bench-results"
+          chown bench:bench "$GITHUB_WORKSPACE/bench-results"
+          runuser -u bench -- env XDG_RUNTIME_DIR=/tmp/mirivue-bench-runtime QT_QPA_PLATFORM=offscreen             dbus-run-session -- python3 candidate/packaging/benchmark_kio_13.py             --stable /tmp/build-stable/mirivue-kio-list --candidate /tmp/build-candidate/mirivue-kio-list             --candidate-sha "${{ github.event.pull_request.head.sha }}"             --local /tmp/mirivue-bench-local --network /tmp/mirivue-bench-network             --output "$GITHUB_WORKSPACE/bench-results/report.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mesures-kio-1-3
+          path: bench-results/
+          if-no-files-found: warn

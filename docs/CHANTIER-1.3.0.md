@@ -101,3 +101,24 @@ https://github.com/KDE/kio/blob/master/src/core/directorysizejob.cpp
 Le banc Kubuntu utilise des serveurs SMB et SFTP de boucle locale pour
 vérifier les noms, dossiers cachés, liens, tailles, annulation et résultats
 partiels. Aucun essai ni accès réseau sur les ordinateurs de Pascal.
+
+Étape 5 validée sur Fedora (trois passes de 885 tests), Arch et Kubuntu :
+les scénarios réels SMB/SFTP vérifient recherche, taille, nombre, annulation
+et maintien du service ; le SFTP vérifie aussi le retour d'un résultat
+partiel en présence d'un dossier interdit.
+
+Étape 6 : le workflow « Mesures comparatives KIO 1.2.0 et 1.3.0 » compile
+les deux versions natives dans le même conteneur Fedora 45. Le témoin est
+le commit stable exact 30d7c281af45fc3ee82796f77bf6cffe81740fb7 ; le candidat
+est le SHA de la branche évaluée. Les entrées sont synthétiques (1 000,
+10 000, 50 000), deux inventaires concurrents sont soumis au même service
+dans le cas double panneau, et les serveurs réseau SMB/SFTP écoutent
+uniquement la boucle locale (1 024 fichiers dans 16 dossiers).
+Trois essais par scénario et par version, en alternant l'ordre, avec
+vérification de l'exactitude des noms et du nombre de résultats. L'artefact
+JSON contient les observations individuelles, médianes de délai au premier
+lot, de durée totale et de VmHWM du processus assistant KIO (pas de mesure
+mémoire globale des workers KDE, ni de rendu d'une fenêtre). Les caches du
+système ne sont pas purgés artificiellement ; aucun débit réel d'un NAS
+distant n'est simulé. Un échec du témoin est rapporté, un échec du candidat
+fait échouer le banc. Les temps ne sont pas des seuils de réussite.
