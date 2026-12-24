@@ -776,6 +776,8 @@ class PaneMixin:
         model.add_preliminary(additions)
         self.update_empty_state()
         self.update_summary()
+        if any(row is not None and row.is_dir for row in plan.values()):
+            QTimer.singleShot(0, self.pane_callback(self.start_folder_sizes))
         return True
 
     def subscribe_inventory(self, pane):

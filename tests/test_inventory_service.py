@@ -239,12 +239,56 @@ for line in sys.stdin:
         messages = []
         worker.notice.connect(messages.append)
         worker.progress.connect(lambda n, m, url: messages.append(url))
-        with patch.object(services, 'inventory_batches', side_effect=OSError):
+        with patch.object(services, 'recursive_inventory_batches', side_effect=OSError):
             worker.run()
         self.assertEqual(len(messages), 2)
         for message in messages:
             self.assertIn('example.invalid', message)
             self.assertNotIn('secret', message)
+
+    def test_remote_recursive_native_search_keeps_partial_results(self):
+        from unittest.mock import patch
+        from mirivue.background_listing import KioRemoteSearchWorker
+        root = 'sftp://user:secret@example.invalid/folder'
+        worker = KioRemoteSearchWorker(root, 'match')
+        rows, warnings = [], []
+        worker.listed.connect(rows.extend)
+        worker.notice.connect(warnings.append)
+        def batches(location, cancelled, show_hidden):
+            self.assertEqual(location, root)
+            self.assertFalse(show_hidden)
+            yield [dict(name='match ', realName='match ', url=root + '/nested/match%20',
+                        relativeParent='nested', directory=False, hidden=False, size=7)]
+            raise OSError('secret')
+        with patch.object(services, 'recursive_inventory_batches', side_effect=batches) as native, \
+                patch.object(services, 'inventory_batches') as old:
+            worker.run()
+        native.assert_called_once()
+        old.assert_not_called()
+        self.assertEqual([(r.path, r.real_name, r.values[12]) for r in rows],
+                         [(root + '/nested/match%20', 'match ', 'nested')])
+        self.assertEqual(len(warnings), 1)
+        self.assertNotIn('secret', warnings[0])
+
+    def test_remote_size_partial_symlinks_and_hardlinks(self):
+        from unittest.mock import patch
+        from mirivue.background_listing import FolderSizeWorker
+        folder = 'smb://example.invalid/share/folder'
+        worker = FolderSizeWorker([folder], 'size')
+        results = []
+        worker.results_ready.connect(lambda rows, mode: results.extend(rows))
+        def batches(*args):
+            yield [
+                dict(directory=False, link=False, sizeKnown=True, size=7, device='1', inode='2'),
+                dict(directory=False, link=False, sizeKnown=True, size=7, device='1', inode='2'),
+                dict(directory=True, sizeKnown=True, size=2048),
+                dict(directory=False, link=True, sizeKnown=True, size=1000),
+                dict(directory=False, link=False, sizeKnown=False, size=0),
+            ]
+            raise OSError('interrupted directory')
+        with patch.object(services, 'recursive_inventory_batches', side_effect=batches):
+            worker.run()
+        self.assertEqual(results, [(folder, 7, False)])
 
 
 class TestRemoteDeltaPlan(unittest.TestCase):

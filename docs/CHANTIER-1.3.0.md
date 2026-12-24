@@ -78,3 +78,26 @@ modèles KDE, sélection, expansion, fichiers exclus, masquage, mutation
 externe et navigation exacte. API :
 https://api.kde.org/kdirmodel.html
 https://api.kde.org/kdirsortfilterproxymodel.html
+
+L'étape 4 est validée : trois passes de 883 tests sans échec, et le véritable
+panneau F7 sous Kubuntu vérifie modèles natifs, expansion, filtres, renommage
+externe et navigation. Fedora et Arch valident aussi les paquets.
+
+Étape 5 (en qualification) : KIO::listRecursive assure le parcours natif
+SMB/SFTP sans suivre les liens vers les dossiers, avec un seul travail
+multiplexé par recherche. Les identités et noms terminaux sont vérifiés
+avant publication et la colonne Emplacement conserve le parent relatif.
+Les protocoles spéciaux et file:// conservent leur chemin éprouvé, notamment
+pour la politique locale .hidden. La taille distante somme les octets
+des fichiers (hors liens), le comptage reste un inventaire direct ; les
+deux s'exécutent hors interface, avec annulation et indicateur partiel.
+KIO::directorySize a été étudié : son sous-job KIO::listRecursive peut
+émettre subError sans erreur du job parent ; DirectorySizeJob ne relaie
+pas ce signal. On préfère donc la même API native de parcours et ses
+erreurs explicites à deux parcours (ou une taille faussement complète).
+Documentation :
+https://github.com/KDE/kio/blob/master/src/core/listjob.cpp
+https://github.com/KDE/kio/blob/master/src/core/directorysizejob.cpp
+Le banc Kubuntu utilise des serveurs SMB et SFTP de boucle locale pour
+vérifier les noms, dossiers cachés, liens, tailles, annulation et résultats
+partiels. Aucun essai ni accès réseau sur les ordinateurs de Pascal.

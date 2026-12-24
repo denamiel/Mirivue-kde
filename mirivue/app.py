@@ -453,7 +453,7 @@ class KioScanner(QThread):
                 url = self.location.rstrip(tr('/')) + tr('/') + quote(name)
             rows.append(remote_entry(url, name, bool(item.get(tr('directory'))), item.get(tr('size'), 0), item.get(tr('modified'), 0), item.get(tr('mime'), ''),
                 accessed=item.get('accessed', 0), original_path=item.get('originalPath', ''),
-                deleted=item.get('deleted', ''), local_path=item.get('localPath', ''), hidden=kio_is_hidden(item), real_name=item.get('realName', '')))
+                deleted=item.get('deleted', ''), local_path=item.get('localPath', ''), hidden=kio_is_hidden(item), real_name=item.get('realName', ''), remote_link=bool(item.get('link'))))
         if not self.isInterruptionRequested():
             self.listed.emit(rows)
 
@@ -4407,6 +4407,7 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
             QTimer.singleShot(0, self.pane_callback(self.start_folder_sizes))
         if isinstance(self.worker, KioScanner) and not cancelled:
             self.apply_external_selection(self.bound_pane)
+            QTimer.singleShot(0, self.pane_callback(self.start_folder_sizes))
         if self.closing:
             self.close()
         elif self.pending_navigation is not None:
@@ -4433,7 +4434,9 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
     def start_folder_sizes(self):
         if self.closing or self.scanning:
             return
-        folders = [row.path for row in self.model.rows if row.is_dir and isinstance(row.path, Path)]
+        folders = [row.path for row in self.model.rows if row.is_dir and (
+            isinstance(row.path, Path) or (QUrl(str(row.path)).scheme() in ('smb', 'sftp')
+                                           and not row.remote_link))]
         if not folders:
             return
         if self.folder_size_worker:

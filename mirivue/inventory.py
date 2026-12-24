@@ -190,7 +190,7 @@ class Inventory:
                     self.pending_changes.pop(key, None)
                     self._send(id=key, cancel=True)
 
-    def batches(self, tool, location, cancelled, changed=None):
+    def batches(self, tool, location, cancelled, changed=None, *, recursive=False, show_hidden=True):
         """Called in a worker. Only the reader thread touches stdout."""
         if cancelled():
             return
@@ -214,7 +214,8 @@ class Inventory:
                     if changed is not None:
                         self.watches[key] = changed
                         self.pending_changes[key] = []
-                    self._send(id=key, url=str(location), watch=changed is not None)
+                    self._send(id=key, url=str(location), watch=changed is not None,
+                               recursive=recursive, showHidden=show_hidden)
                     break
             time.sleep(min(delay, 0.05))
         else:

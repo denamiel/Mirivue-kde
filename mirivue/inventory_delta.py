@@ -30,7 +30,7 @@ def remote_delta_row(folder, item):
                         item.get('modified', 0), item.get('mime', ''),
                         accessed=item.get('accessed', 0), original_path=item.get('originalPath', ''),
                         deleted=item.get('deleted', ''), local_path=item.get('localPath', ''),
-                        hidden=item['hidden'], real_name=item['realName'])
+                        hidden=item['hidden'], real_name=item['realName'], remote_link=bool(item.get('link')))
 
 
 def remote_delta_plan(folder, entries, lookup):
@@ -44,7 +44,7 @@ def remote_delta_plan(folder, entries, lookup):
     original, current = {}, {}
 
     def facts(row):
-        return (row.path, row.real_name, row.is_dir, row.is_hidden, row.values[0],
+        return (row.path, row.real_name, row.is_dir, row.remote_link, row.is_hidden, row.values[0],
                 row.sort_values[1] if not row.is_dir else None, row.modified_ns)
 
     try:
@@ -67,7 +67,7 @@ def remote_delta_plan(folder, entries, lookup):
                 return None
             if before is not None and after is not None:
                 # A changed type or hidden membership requires reconciliation.
-                if (before.is_dir, before.is_hidden) != (after.is_dir, after.is_hidden):
+                if (before.is_dir, before.remote_link, before.is_hidden) != (after.is_dir, after.remote_link, after.is_hidden):
                     return None
                 if event['before'] == event['after']:
                     continue
