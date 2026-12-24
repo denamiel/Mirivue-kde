@@ -53,7 +53,8 @@ class AutomaticReleaseTests(unittest.TestCase):
                 (root/name).write_text(candidate[name])
                 self.assertIsNone(channel.stable_version(root), name)
                 (root/name).write_text(value)
-            self.assertEqual(channel.stable_version(ROOT), '1.2.0')
+            self.assertIsNone(channel.stable_version(ROOT), 'candidate checkout must never reach stable')
+            self.assertEqual(channel.stable_version(root), '1.2.0')
 
     @unittest.skipUnless(shutil.which('cpio'), 'cpio is required for real RPM payload fixtures')
     def test_source_payload_supports_rpm5_and_rpm6_paths_and_rejects_missing_archive(self):

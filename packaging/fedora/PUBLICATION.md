@@ -2,8 +2,8 @@
 
 ## Références de version
 
-Version stable préparée : **1.2.0**. Dans la recette :
-`Version: 1.2.0` et `Release: 1%{?dist}`. Les deux plans automatiques
+Version stable distribuée : **1.2.0-1**. Cette branche prépare 1.3.0-rc.1 :
+`Version: 1.3.0` et `Release: 0.1.rc1%{?dist}`. Publier uniquement dans pdenams/Mirivue-kde-testing, Fedora 45 x86_64, après qualification. Les deux plans automatiques
 refusent toujours les préversions, même si un seul marqueur reste en développement.
 La RC2 a été distribuée séparément dans COPR Mirivue-kde-testing.
 Les révisions précédentes `0.196.beta1.1` et `0.196.beta1.2` sont historiques.

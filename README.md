@@ -1,7 +1,7 @@
 # Mirivue KDE
 
 Gestionnaire de fichiers multimédia à deux panneaux pour KDE Plasma.
-Version stable préparée : **1.2.0**, disponible après réussite du circuit de publication. Les commandes de sélection du menu Édition agissent sur le panneau actif, sans perturber les raccourcis ni les champs de saisie.
+Version stable distribuée : **1.2.0**. Cette branche prépare **1.3.0-rc.1** pour le dépôt testing séparé Fedora 45, uniquement après qualification. Ne pas publier cette préversion dans le circuit stable. Voir [le chantier et ses critères](docs/CHANTIER-1.3.0.md).
 
 En vue scindée, Ctrl+H change la visibilité des fichiers cachés dans le panneau actif. Les autres panneaux conservent leur choix pendant la navigation. Les styles propres à un dossier restent prioritaires lorsqu’ils sont activés. Les nouveaux panneaux utilisent la dernière préférence commune, sous réserve du masquage au démarrage.
 
@@ -14,16 +14,16 @@ La portée des contrôles et leurs limites sont décrites dans [la qualification
 
 ## Installer sur Kubuntu 26.04 (64 bits)
 
-1. [Téléchargez `mirivue-kde_1.0.6-1_amd64.deb`](https://github.com/denamiel/Mirivue-kde/releases/download/kubuntu-26.04-deb-v1.0.6-1/mirivue-kde_1.0.6-1_amd64.deb).
+1. [Téléchargez `mirivue-kde_1.2.0-1_amd64.deb`](https://github.com/denamiel/Mirivue-kde/releases/download/kubuntu-26.04-deb-v1.2.0-1/mirivue-kde_1.2.0-1_amd64.deb).
 2. Ouvrez un terminal dans le dossier qui contient le fichier, puis exécutez :
 
    ```bash
-   sudo apt install ./mirivue-kde_1.0.6-1_amd64.deb
+   sudo apt install ./mirivue-kde_1.2.0-1_amd64.deb
    ```
 
 3. Lancez **Mirivue KDE** depuis le menu des applications ou avec `mirivue-kde`.
 
-Pour mettre à jour, téléchargez le nouveau `.deb` depuis les [Releases GitHub](https://github.com/denamiel/Mirivue-kde/releases) et installez-le de la même façon. La [page de publication du paquet](https://github.com/denamiel/Mirivue-kde/releases/tag/kubuntu-26.04-deb-v1.0.6-1) contient aussi sa somme SHA-256.
+Pour mettre à jour, téléchargez le nouveau `.deb` depuis les [Releases GitHub](https://github.com/denamiel/Mirivue-kde/releases) et installez-le de la même façon. La [page de publication du paquet](https://github.com/denamiel/Mirivue-kde/releases/tag/kubuntu-26.04-deb-v1.2.0-1) contient aussi sa somme SHA-256.
 
 Ce paquet exige KIO 6.21 ou une version ultérieure. Debian 13 fournit une version de KIO trop ancienne pour ce paquet.
 

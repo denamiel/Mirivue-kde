@@ -4,7 +4,7 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = r"\d+\.\d+\.\d+(?:-(?:beta\.|rc)\d+)?"
+VERSION = r"\d+\.\d+\.\d+(?:-(?:beta\.|rc\.?)\d+)?"
 
 class TestFreezeDocuments(unittest.TestCase):
     def test_current_freeze_commands_and_reports_exist(self):
