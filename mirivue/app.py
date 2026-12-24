@@ -8,9 +8,9 @@ import sys
 import ctypes
 import ctypes.util
 from urllib.parse import unquote
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPoint, QSortFilterProxyModel, Qt, QThread, Signal, QUrl, QSettings, QTimer, QDir, QFile, QItemSelectionModel, QProcess, QFileSystemWatcher, QEvent, QSize, QStorageInfo, QMimeDatabase, QLockFile, QStandardPaths
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPoint, QSortFilterProxyModel, Qt, QThread, Signal, QUrl, QSettings, QTimer, QFile, QItemSelectionModel, QProcess, QFileSystemWatcher, QEvent, QSize, QStorageInfo, QMimeDatabase, QLockFile, QStandardPaths
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon, QShortcut, QKeySequence, QColor, QFont, QAction, QPixmap, QPalette, QActionGroup
-from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit, QLabel, QCheckBox, QTableView, QFormLayout, QFileDialog, QMessageBox, QMenu, QProgressBar, QProgressDialog, QAbstractItemView, QTreeView, QFileSystemModel, QSplitter, QStyle, QDialog, QDialogButtonBox, QTableWidget, QTableWidgetItem, QComboBox, QSpinBox, QStackedWidget, QTreeWidget, QTreeWidgetItem, QListView, QScrollArea, QInputDialog, QSystemTrayIcon, QButtonGroup, QFrame, QSizePolicy, QToolButton, QToolBar, QTabWidget, QTabBar, QDockWidget
+from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit, QLabel, QCheckBox, QTableView, QFormLayout, QFileDialog, QMessageBox, QMenu, QProgressBar, QProgressDialog, QAbstractItemView, QSplitter, QStyle, QDialog, QDialogButtonBox, QTableWidget, QTableWidgetItem, QComboBox, QSpinBox, QStackedWidget, QTreeWidget, QTreeWidgetItem, QListView, QScrollArea, QInputDialog, QSystemTrayIcon, QButtonGroup, QFrame, QSizePolicy, QToolButton, QToolBar, QTabWidget, QTabBar, QDockWidget
 from types import SimpleNamespace
 from .platform_services import services
 from .window_geometry import initial_window_size, restore_window_geometry, geometry_to_save
@@ -1336,18 +1336,9 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
             header.moveSection(header.visualIndex(0), 0)
         header.setFirstSectionMovable(False)
         self.table.setColumnWidth(15, 150)
-        self.filesystem = QFileSystemModel(self)
-        self.filesystem.setReadOnly(True)
-        self.filesystem.setFilter(QDir.Filter.AllDirs | QDir.Filter.NoDotAndDotDot | QDir.Filter.Hidden)
-        self.filesystem.setRootPath(tr('/'))
-        self.browser = QTreeView()
-        self.browser.setModel(self.filesystem)
-        self.browser.setHeaderHidden(True)
-        for column in range(1, self.filesystem.columnCount()):
-            self.browser.hideColumn(column)
-        self.browser.setMinimumWidth(180)
-        self.browser.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.browser.clicked.connect(lambda index: self.navigate(self.filesystem.filePath(index)))
+        from .folder_tree import FolderTree
+        self.folder_tree = FolderTree(self, self.navigate)
+        self.browser = self.folder_tree.widget
         splitter = QSplitter()
         splitter.setObjectName(tr('mirivueMainSplitter'))
         sidebar = QWidget()
@@ -2413,6 +2404,8 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
             self._sidebar_width_save_timer.stop()
             self.save_sidebar_width()
         self.browser.setVisible(visible)
+        if visible:
+            self.sync_folder_tree()
         self.sidebar.setVisible(visible or self.places_panel.isVisible())
         if self.sidebar.isVisible() and not self._sidebar_width_restored:
             QTimer.singleShot(0, self.restore_sidebar_width)
@@ -3406,10 +3399,7 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
             self.update_pane_path_bar(self.bound_pane)
         self.update_disk_space()
         self.settings.setValue('folder', saved_location(folder))
-        if not remote_mount:
-            index = self.filesystem.index(folder)
-            self.browser.setCurrentIndex(index)
-            self.browser.scrollTo(index)
+        self.sync_folder_tree()
         self.update_navigation()
         self.remember_pane_folder(folder)
         if hasattr(self, tr('media_profiles')):

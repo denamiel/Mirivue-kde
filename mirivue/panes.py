@@ -1974,6 +1974,7 @@ class PaneMixin:
         return lambda *args: self.run_in_pane(pane, callback, *args)
 
     def sync_pane_controls(self, update_emphasis=True, refresh_disk=True):
+        self.sync_folder_tree()
         native_places = getattr(self, 'native_places', None)
         if native_places is not None:
             native_places.set_url(self.folder)

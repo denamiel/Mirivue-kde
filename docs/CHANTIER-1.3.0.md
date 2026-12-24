@@ -59,3 +59,22 @@ les notifications détaillées ; les deux panneaux restent incrémentaux
 pour l'application des différences. Les notifications détaillées de
 métadonnées restent ciblées. Cette prudence évite de déduire une liste
 exhaustive de changements d'un lot incomplet. API : https://api.kde.org/kdirwatch.html
+
+La correction a passé les trois qualifications Fedora (883 tests chacune,
+aucun échec), ainsi que les contrôles Arch et Ubuntu. Les scénarios réels
+dans deux panneaux et après redémarrage du service KIO réussissent.
+
+Étape 4 (en qualification) : réutilisation de KDirModel et
+KDirSortFilterProxyModel, API publiques KF6, plutôt que réécriture du tri
+naturel et de l'inventaire des dossiers. Le modèle est chargé à la première
+ouverture de F7 ; l'expansion du chemin actif est asynchrone et filtrée
+selon la visibilité du panneau actif. Les changements de panneau en
+arrière-plan n'ouvrent pas de branche dans l'arbre. Le QFileSystemModel reste
+un secours hors session native. L'arbre était local : les montages réseau
+et les URL distantes ne sont pas ouverts automatiquement par ce panneau,
+pour éviter une seconde authentification ; l'extension distante doit être
+qualifiée séparément. Test du vrai panneau F7 en session graphique :
+modèles KDE, sélection, expansion, fichiers exclus, masquage, mutation
+externe et navigation exacte. API :
+https://api.kde.org/kdirmodel.html
+https://api.kde.org/kdirsortfilterproxymodel.html
