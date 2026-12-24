@@ -128,6 +128,7 @@ def check_native_places(window, application):
                 or window.hidden_action.isChecked() != initial_second
                 or {r.path.name for r in second.model.rows} != expected):
             raise RuntimeError('la navigation a propagé la visibilité de l’autre panneau')
+        print("Contrôle du panneau Dossiers KDE : ouverture F7", flush=True)
         # The F7 sidebar must use public KF6 models in the real desktop.
         child = target / 'sous-dossier'
         child.mkdir()
@@ -141,6 +142,7 @@ def check_native_places(window, application):
             raise RuntimeError('KDirModel absent du panneau Dossiers')
         _wait_native_contract(application, lambda: tree.current_path() == str(target),
                               'sélection asynchrone du dossier courant absente', 8000)
+        print('Panneau Dossiers : chemin courant sélectionné', flush=True)
         tree.widget.expand(tree.widget.currentIndex())
         def tree_children():
             model = tree.widget.model()
@@ -148,6 +150,7 @@ def check_native_places(window, application):
             return {model.index(row, 0, parent).data() for row in range(model.rowCount(parent))}
         _wait_native_contract(application, lambda: child.name in tree_children(),
                               'expansion paresseuse des dossiers absente', 8000)
+        print('Panneau Dossiers : expansion à la demande réussie', flush=True)
         if 'visible' in tree_children() or '.secret' in tree_children():
             raise RuntimeError('un fichier ordinaire apparaît dans le panneau Dossiers')
         if not window.hidden.isChecked():
@@ -157,11 +160,13 @@ def check_native_places(window, application):
         window.hidden_action.trigger()
         _wait_native_contract(application, lambda: hidden_dir.name not in tree_children(),
                               'le dossier caché reste visible', 8000)
+        print('Panneau Dossiers : visibilité des dossiers vérifiée', flush=True)
         renamed = target / 'renommé '
         child.rename(renamed)
         _wait_native_contract(application, lambda: renamed.name in tree_children()
                               and child.name not in tree_children(),
                               'renommage externe non reflété par KDirModel', 8000)
+        print('Panneau Dossiers : renommage externe vérifié', flush=True)
         model = tree.widget.model()
         parent = tree.widget.currentIndex()
         index = next(model.index(row, 0, parent) for row in range(model.rowCount(parent))
