@@ -70,8 +70,12 @@ class TestInventory(unittest.TestCase):
     def test_native_watch_reports_add_and_remove_details(self):
         flag = threading.Event()
         list(self.batches(self.root, flag))
-        # Wait until the temporary early-notification guard is retired.
-        time.sleep(2)
+        # Readiness is an explicit protocol event, not an assumed sleep.
+        deadline = time.monotonic() + 8
+        while not self.service.watch_ready(flag) and time.monotonic() < deadline:
+            flag.wait(0.05)
+            self.service.take_changes(flag)
+        self.assertTrue(self.service.watch_ready(flag))
         self.service.take_changes(flag)
         path = self.root / 'événement '
         path.touch()
@@ -93,6 +97,7 @@ class TestInventory(unittest.TestCase):
         (self.root / 'arrivée').touch()
         self.assertTrue(changed.wait(6))
         self.service.unsubscribe(changed)
+        self.assertFalse(self.service.watch_ready(changed))
         self.assertFalse(self.service.watches)
 
     def test_two_views_of_one_folder_get_fresh_unique_rows(self):

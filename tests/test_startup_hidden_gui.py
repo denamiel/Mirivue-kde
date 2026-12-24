@@ -18,18 +18,56 @@ class TestStartupHidden(unittest.TestCase):
             w.navigate(str(folder))
             self.settle()
             def watched():
-                return str(folder.resolve()) in w.visible_watcher.directories()
-            _wait_native_contract(self.app, watched, 'missing local watch')
+                fallback = str(folder.resolve()) in w.visible_watcher.directories()
+                if recursive:
+                    return fallback
+                return inventory.watch_ready(w.bound_pane.inventory_changed) and not fallback
+            _wait_native_contract(self.app, watched, 'incorrect local watch mode', 5000)
             if not recursive:
                 process = inventory.process
                 self.assertIsNotNone(process)
                 process.kill()
+                _wait_native_contract(self.app, lambda: str(folder.resolve()) in w.visible_watcher.directories(),
+                                      'Qt fallback not restored after KIO loss', 4000)
                 _wait_native_contract(self.app, lambda: inventory.process not in (None, process)
                                       and not w.scanning and watched(), 'missing watch after restart', 8000)
             path = folder / 'external.txt'
             path.touch()
             _wait_native_contract(self.app, lambda: path in [r.path for r in w.model.rows],
                                   'external file not listed', 3000)
+
+    def test_kio_only_shared_watch_preserves_membership_and_hidden_policy(self):
+        from mirivue.ui_contract import _wait_native_contract
+        from mirivue.inventory import inventory
+        w = self.window
+        folder = self.folders[0].resolve()
+        w.set_split_view(True)
+        self.settle()
+        for pane in w.panes:
+            w.run_in_pane(pane, w.navigate, str(folder))
+        self.settle()
+        def kio_only():
+            return (all(inventory.watch_ready(getattr(p, 'inventory_changed', None))
+                        for p in w.panes) and str(folder) not in w.visible_watcher.directories())
+        _wait_native_contract(self.app, kio_only, 'two native subscriptions not ready', 7000)
+        def seen(path, visible=True):
+            return all(any(row.path == path for row in p.model.rows) == visible for p in w.panes)
+        source = folder / 'nouveau '
+        source.write_text('foo')
+        _wait_native_contract(self.app, lambda: seen(source), 'KIO-only add lost', 5000)
+        target = folder / 'renommé '
+        source.rename(target)
+        _wait_native_contract(self.app, lambda: seen(source, False) and seen(target),
+                              'KIO-only rename lost', 5000)
+        marker = folder / '.hidden'
+        marker.write_text(target.name + '\n')
+        _wait_native_contract(self.app, lambda: seen(target, False), 'hidden policy creation lost', 6000)
+        self.assertIn(str(marker), w.visible_watcher.files())
+        marker.write_text('')
+        _wait_native_contract(self.app, lambda: seen(target), 'hidden policy edit lost', 6000)
+        target.unlink()
+        _wait_native_contract(self.app, lambda: seen(target, False), 'KIO-only deletion lost', 5000)
+        self.assertTrue(kio_only())
 
     def test_saved_locations_exclude_passwords(self):
         from unittest.mock import patch

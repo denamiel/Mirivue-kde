@@ -698,6 +698,10 @@ class PaneMixin:
             def refresh():
                 if self.scanning or self.search_active or self.move_worker is not None:
                     return
+                # A dead service must restore the local fallback before
+                # waiting for a restart or notifying the user.
+                if not Location.from_value(self.folder).is_uri and not inventory.watch_ready(changed):
+                    self.watch_visible_directories()
                 if inventory.retry_suspended():
                     if not getattr(pane, 'inventory_warning', False):
                         self.show_activity_message(tr('Service KIO interrompu à répétition. Actualisez pour réessayer.'))
@@ -786,21 +790,44 @@ class PaneMixin:
         return (pane.folder and not Location.from_value(pane.folder).is_uri
                 and getattr(pane, 'network_folder', None) != pane.folder and not pane.scanning)
 
+    def visible_hidden_policy_changed(self, filename):
+        # .hidden can be edited in place without a directory notification.
+        self.queue_visible_folder_refresh(Path(filename).parent)
+        self.watch_visible_directories()
+
     def watch_visible_directories(self):
         if self.closing or not hasattr(self, tr('visible_watcher')):
             return
         folders = set()
+        fallback = set()
         for pane in getattr(self, tr('panes'), []):
             if not self.watched_local_folder(pane):
                 continue
-            folders.add(str(Path(pane.folder).resolve()))
+            folder = str(Path(pane.folder).resolve())
+            folders.add(folder)
+            changed = getattr(pane, 'inventory_changed', None)
+            # Recursive/search/alias/incomplete views retain their fallback.
+            # A folder shared by two panes needs Qt if either is uncovered.
+            if (str(pane.folder) != folder or pane.search_active
+                    or not pane.model.complete_inventory or changed is None
+                    or not inventory.watch_ready(changed)):
+                fallback.add(folder)
         old = self.visible_watcher.directories()
-        remove = [path for path in old if path not in folders]
+        remove = [path for path in old if path not in fallback]
         if remove:
             self.visible_watcher.removePaths(remove)
-        add = [path for path in folders if path not in old]
+        add = [path for path in fallback if path not in old]
         if add:
             self.visible_watcher.addPaths(add)
+        # A narrowly scoped file watch covers edits/replacements of .hidden
+        # without retaining a second watcher on the entire healthy folder.
+        markers = {str(Path(folder) / '.hidden') for folder in folders
+                   if (Path(folder) / '.hidden').is_file()}
+        watched_markers = set(self.visible_watcher.files())
+        if watched_markers - markers:
+            self.visible_watcher.removePaths(list(watched_markers - markers))
+        if markers - watched_markers:
+            self.visible_watcher.addPaths(list(markers - watched_markers))
         # Reconfiguring watches for one pane must not discard pending changes
         # in the other. In particular, a native KIO drop may just have removed
         # a source while its directoryChanged notification is still queued.

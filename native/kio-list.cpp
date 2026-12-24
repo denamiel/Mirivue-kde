@@ -65,6 +65,19 @@ class Inventory : public QObject
         }
     }
 
+    void announceWatchReady(const QString &id)
+    {
+        auto *lister = active.value(id, nullptr);
+        if (!lister || !lister->property("guardElapsed").toBool() ||
+            !lister->property("listed").toBool() || snapshots.contains(id) ||
+            lister->property("watchReady").toBool()) return;
+        lister->setProperty("watchReady", true);
+        // Reconcile changes that may precede the initial KIO baseline before
+        // asking the GUI to retire its redundant directory watcher.
+        sendEvent(id, "changed");
+        sendEvent(id, "watch-ready");
+    }
+
     // A cached completed() can precede a pending update shared with a
     // different lister. Read an independent, streaming snapshot in this case.
     void snapshot(const QString &id, const QUrl &url)
@@ -101,6 +114,7 @@ class Inventory : public QObject
                 release(id);
             } else {
                 sendEvent(id, "done");
+                announceWatchReady(id);
             }
         });
     }
@@ -176,7 +190,11 @@ public:
             // Cover the interval before the KDirWatch backend is armed.
             auto *guard = new QFileSystemWatcher({url.toLocalFile()}, lister);
             connect(guard, &QFileSystemWatcher::directoryChanged, lister, changed);
-            QTimer::singleShot(1500, guard, &QObject::deleteLater);
+            QTimer::singleShot(1500, guard, [=] {
+                lister->setProperty("guardElapsed", true);
+                announceWatchReady(id);
+                guard->deleteLater();
+            });
         }
         connect(lister, &KCoreDirLister::itemsDeleted, this, [=](const KFileItemList &items) {
             itemDelta(items, "remove", "before");
@@ -217,6 +235,7 @@ public:
                     return;
                 }
                 sendEvent(id, "done");
+                announceWatchReady(id);
             });
         });
         auto fail = [=](const QString &reason) {

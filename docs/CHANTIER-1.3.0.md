@@ -36,3 +36,15 @@ un changement de .hidden ou une notification générique prévaut et déclenche
 l'inventaire complet du dossier concerné. Le QFileSystemWatcher de secours
 reste actif dans cette étape. Tests ciblés sur instantané et intégration
 graphique ajoutés ; validation native et mesures comparatives encore requises.
+
+Étape 3 (en validation) : KIO annonce explicitement la disponibilité de
+l'abonnement local après la fin de l'inventaire initial et de la garde de
+démarrage. Python ne retire le QFileSystemWatcher du dossier que lorsque
+tous les panneaux concernés disposent d'un inventaire complet et d'un
+abonnement prêt. Le secours demeure pour la recherche, le mode récursif,
+les alias et en cas de perte du service ; un fichier .hidden existant
+conserve une surveillance ciblée pour ses modifications en place. Les
+instantanés de référence restent attachés aux dossiers visibles, même sans
+surveillance Qt. Tests ajout/suppression/renommage, politique .hidden et
+redémarrage avec deux panneaux ; ne considérer l'étape achevée qu'après la
+qualification native complète.

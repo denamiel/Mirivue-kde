@@ -1250,6 +1250,7 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         self.visible_timer.setInterval(350)
         self.visible_timer.timeout.connect(lambda: self.sync_visible_directories(only_dirty=True))
         self.visible_watcher.directoryChanged.connect(self.queue_visible_folder_refresh)
+        self.visible_watcher.fileChanged.connect(self.visible_hidden_policy_changed)
         self.inventory_timer = QTimer(self)
         self.inventory_timer.timeout.connect(self.check_inventory_changes)
         self.inventory_timer.start(400)

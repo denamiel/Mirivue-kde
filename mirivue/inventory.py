@@ -19,6 +19,7 @@ class Inventory:
         self.process = None
         self.requests = {}
         self.watches = {}
+        self.ready_watches = set()
         # None means the baseline must be refreshed, never apply a partial delta.
         self.pending_changes = {}
         self.failures = 0
@@ -32,6 +33,12 @@ class Inventory:
     def subscribed(self, changed):
         with self.lock:
             return changed in self.watches.values()
+
+    def watch_ready(self, changed):
+        """A live, completed local subscription has passed the native guard."""
+        with self.lock:
+            return any(flag is changed and key in self.ready_watches
+                       for key, flag in self.watches.items())
 
     def take_changes(self, changed):
         """Atomically drain changes for this subscription, or None to refresh."""
@@ -104,7 +111,7 @@ class Inventory:
                     continue
                 key = event['id']
                 kind = event.get('event')
-                if kind not in ('changed', 'delta', 'done', 'error', 'items'):
+                if kind not in ('changed', 'delta', 'done', 'error', 'items', 'watch-ready'):
                     continue
                 if kind == 'items' and (not isinstance(event.get('entries'), list)
                                         or not all(isinstance(row, dict) for row in event['entries'])):
@@ -114,10 +121,15 @@ class Inventory:
                         return
                     if event['event'] in ('changed', 'delta'):
                         self._notify_change(key, event.get('entries') if kind == 'delta' else None)
+                    elif kind == 'watch-ready':
+                        if key in self.watches:
+                            self.ready_watches.add(key)
+                            self.watches[key].set()
                     elif key in self.requests:
                         self.requests[key].put(event)
                     elif event['event'] == 'error' and key in self.watches:
                         self.pending_changes.pop(key, None)
+                        self.ready_watches.discard(key)
                         self.watches.pop(key).set()
         except (OSError, ValueError, KeyError, TypeError):
             pass
@@ -145,6 +157,7 @@ class Inventory:
         for changed in self.watches.values():
             changed.set()
         self.watches.clear()
+        self.ready_watches.clear()
         self.pending_changes.clear()
 
     def close(self):
@@ -159,6 +172,7 @@ class Inventory:
             for key, flag in list(self.watches.items()):
                 if flag is changed:
                     del self.watches[key]
+                    self.ready_watches.discard(key)
                     self.pending_changes.pop(key, None)
                     self._send(id=key, cancel=True)
 
@@ -212,6 +226,7 @@ class Inventory:
             with self.lock:
                 if self.requests.pop(key, None) is not None and not complete:
                     self.watches.pop(key, None)
+                    self.ready_watches.discard(key)
                     self.pending_changes.pop(key, None)
                     self._send(id=key, cancel=True)
 
