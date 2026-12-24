@@ -96,6 +96,10 @@ class TestStartupHidden(unittest.TestCase):
             self.assertFalse(w.runtime_tasks.running())
             self.windows.remove(w)
             delete(w)
+            # Window owns the QSettings QObject. The shared parity fixture
+            # still needs a fresh settings handle for its tearDown.
+            from PySide6.QtCore import QSettings
+            self.settings = QSettings(str(self.root / 'settings.ini'), QSettings.Format.IniFormat)
             self.assertFalse(isValid(w))
             w.refresh_symbolic_icons()
             self.app.processEvents()
