@@ -20,18 +20,20 @@ jobs:
           expected=1.3.0-0.1.rc1.fc45
           found=false
           for attempt in {1..30}; do
-            if dnf --repo="$repo" --refresh repoquery --qf '%{version}-%{release}.%{arch}' mirivue-kde | grep -Fx "$expected.x86_64"; then
+            if dnf --repo="$repo" --refresh repoquery --qf '%{version}-%{release}' mirivue-kde | tee available-versions | grep -Fx "$expected"; then
               found=true
               break
             fi
+            cat available-versions
             sleep 30
           done
           test "$found" = true
-          dnf --repo="$repo" download "mirivue-kde-$expected.x86_64"
+          dnf --repo="$repo" download mirivue-kde
+          test "$(rpm -qp --qf '%{VERSION}-%{RELEASE}.%{ARCH}' "mirivue-kde-$expected.x86_64.rpm")" = "$expected.x86_64"
           rpm --import https://download.copr.fedorainfracloud.org/results/pdenams/Mirivue-kde-testing/pubkey.gpg
           rpmkeys --checksig --verbose "mirivue-kde-$expected.x86_64.rpm" | tee signature
           grep -Ei 'signature.*OK' signature
-          dnf -y install --refresh "mirivue-kde-$expected.x86_64"
+          dnf -y install --refresh mirivue-kde
           test "$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}' mirivue-kde)" = "$expected.x86_64"
           test "$(mirivue-kde --version)" = '1.3.0-rc.1'
           xvfb-run -a dbus-run-session -- timeout 90 mirivue-kde --smoke-test
