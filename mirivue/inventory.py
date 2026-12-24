@@ -20,6 +20,7 @@ class Inventory:
         self.requests = {}
         self.watches = {}
         self.ready_watches = set()
+        self.reconcile_watches = set()
         # None means the baseline must be refreshed, never apply a partial delta.
         self.pending_changes = {}
         self.failures = 0
@@ -40,17 +41,23 @@ class Inventory:
             return any(flag is changed and key in self.ready_watches
                        for key, flag in self.watches.items())
 
-    def take_changes(self, changed):
-        """Atomically drain changes for this subscription, or None to refresh."""
+    def take_update(self, changed):
+        """Atomically drain details and a separate membership safety hint."""
         with self.lock:
             for key, flag in self.watches.items():
                 if flag is changed:
                     pending = self.pending_changes.get(key)
+                    reconcile = key in self.reconcile_watches
                     self.pending_changes[key] = []
+                    self.reconcile_watches.discard(key)
                     flag.clear()
-                    return pending
+                    return pending, reconcile
             changed.clear()
-            return None
+            return None, True
+
+    def take_changes(self, changed):
+        """Return the raw item delta for protocol consumers and tests."""
+        return self.take_update(changed)[0]
 
     @staticmethod
     def _valid_delta(entries):
@@ -111,7 +118,7 @@ class Inventory:
                     continue
                 key = event['id']
                 kind = event.get('event')
-                if kind not in ('changed', 'delta', 'done', 'error', 'items', 'watch-ready'):
+                if kind not in ('changed', 'delta', 'done', 'error', 'items', 'watch-ready', 'reconcile'):
                     continue
                 if kind == 'items' and (not isinstance(event.get('entries'), list)
                                         or not all(isinstance(row, dict) for row in event['entries'])):
@@ -121,6 +128,10 @@ class Inventory:
                         return
                     if event['event'] in ('changed', 'delta'):
                         self._notify_change(key, event.get('entries') if kind == 'delta' else None)
+                    elif kind == 'reconcile':
+                        if key in self.watches:
+                            self.reconcile_watches.add(key)
+                            self.watches[key].set()
                     elif kind == 'watch-ready':
                         if key in self.watches:
                             self.ready_watches.add(key)
@@ -130,6 +141,7 @@ class Inventory:
                     elif event['event'] == 'error' and key in self.watches:
                         self.pending_changes.pop(key, None)
                         self.ready_watches.discard(key)
+                        self.reconcile_watches.discard(key)
                         self.watches.pop(key).set()
         except (OSError, ValueError, KeyError, TypeError):
             pass
@@ -158,6 +170,7 @@ class Inventory:
             changed.set()
         self.watches.clear()
         self.ready_watches.clear()
+        self.reconcile_watches.clear()
         self.pending_changes.clear()
 
     def close(self):
@@ -173,6 +186,7 @@ class Inventory:
                 if flag is changed:
                     del self.watches[key]
                     self.ready_watches.discard(key)
+                    self.reconcile_watches.discard(key)
                     self.pending_changes.pop(key, None)
                     self._send(id=key, cancel=True)
 
@@ -227,6 +241,7 @@ class Inventory:
                 if self.requests.pop(key, None) is not None and not complete:
                     self.watches.pop(key, None)
                     self.ready_watches.discard(key)
+                    self.reconcile_watches.discard(key)
                     self.pending_changes.pop(key, None)
                     self._send(id=key, cancel=True)
 

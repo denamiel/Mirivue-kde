@@ -6,6 +6,7 @@
 #include <QJsonObject>
 #include <QUrl>
 #include <KCoreDirLister>
+#include <KDirWatch>
 #include <KIO/Job>
 #include <KIO/ListJob>
 #include <QFile>
@@ -71,6 +72,8 @@ class Inventory : public QObject
         if (!lister || !lister->property("guardElapsed").toBool() ||
             !lister->property("listed").toBool() || snapshots.contains(id) ||
             lister->property("watchReady").toBool()) return;
+        const auto folder = QFileInfo(lister->url().toLocalFile()).canonicalFilePath();
+        if (folder.isEmpty() || !KDirWatch::self()->contains(folder)) return;
         lister->setProperty("watchReady", true);
         // Reconcile changes that may precede the initial KIO baseline before
         // asking the GUI to retire its redundant directory watcher.
@@ -187,6 +190,21 @@ public:
             delta(entries);
         };
         if (url.isLocalFile()) {
+            // Observe the existing KDE directory watch; do not add another
+            // watch. A directory membership notification cannot prove that
+            // every old/new item delta was delivered (e.g. external rename).
+            // Preserve item deltas for consumers, but request reconciliation
+            // of directory membership through the independent snapshot.
+            const auto directory = QFileInfo(url.toLocalFile()).canonicalFilePath();
+            auto membership = [=](const QString &path) {
+                if (active.value(id) == lister && lister->property("listed").toBool()
+                        && QDir::cleanPath(path) == directory)
+                    sendEvent(id, "reconcile");
+            };
+            auto *watcher = KDirWatch::self();
+            connect(watcher, &KDirWatch::dirty, lister, membership);
+            connect(watcher, &KDirWatch::created, lister, membership);
+            connect(watcher, &KDirWatch::deleted, lister, membership);
             // Cover the interval before the KDirWatch backend is armed.
             auto *guard = new QFileSystemWatcher({url.toLocalFile()}, lister);
             connect(guard, &QFileSystemWatcher::directoryChanged, lister, changed);

@@ -707,7 +707,7 @@ class PaneMixin:
                         self.show_activity_message(tr('Service KIO interrompu à répétition. Actualisez pour réessayer.'))
                         pane.inventory_warning = True
                     return
-                changes = inventory.take_changes(changed)
+                changes, reconcile = inventory.take_update(changed)
                 if (Location.from_value(self.folder).is_uri
                         and inventory.subscribed(changed)
                         and self.apply_remote_inventory_delta(pane, changes)):
@@ -725,7 +725,7 @@ class PaneMixin:
                     from .inventory_delta import local_delta_paths
                     self.watch_visible_directories()
                     folder = Path(self.folder).resolve()
-                    paths = local_delta_paths(self.folder, changes)
+                    paths = None if reconcile else local_delta_paths(self.folder, changes)
                     # A symlinked directory may be represented by its real
                     # path in the snapshot; never translate child identities.
                     if folder != Path(self.folder):

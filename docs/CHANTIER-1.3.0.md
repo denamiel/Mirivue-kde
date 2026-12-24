@@ -48,3 +48,14 @@ instantanés de référence restent attachés aux dossiers visibles, même sans
 surveillance Qt. Tests ajout/suppression/renommage, politique .hidden et
 redémarrage avec deux panneaux ; ne considérer l'étape achevée qu'après la
 qualification native complète.
+
+Le premier test de qualification sans watcher Qt a détecté un renommage
+externe non réconcilié dans deux panneaux. Le correctif observe le signal
+`dirty` du singleton KDirWatch déjà utilisé par KCoreDirLister (aucune
+surveillance additionnelle). L'état prêt exige aussi que le dossier soit
+effectivement surveillé par KDirWatch. Un événement de changement de
+composition du répertoire impose un instantané de vérification, sans perdre
+les notifications détaillées ; les deux panneaux restent incrémentaux
+pour l'application des différences. Les notifications détaillées de
+métadonnées restent ciblées. Cette prudence évite de déduire une liste
+exhaustive de changements d'un lot incomplet. API : https://api.kde.org/kdirwatch.html

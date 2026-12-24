@@ -78,18 +78,22 @@ class TestInventory(unittest.TestCase):
         self.assertTrue(self.service.watch_ready(flag))
         self.service.take_changes(flag)
         path = self.root / 'événement '
+        def wait_for_detail(op, key):
+            deadline = time.monotonic() + 8
+            observed = []
+            while time.monotonic() < deadline:
+                if not flag.wait(max(0, deadline - time.monotonic())):
+                    break
+                rows, _reconcile = self.service.take_update(flag)
+                if rows is not None:
+                    observed.extend(rows)
+                    if any(row['op'] == op and row[key]['realName'] == path.name for row in rows):
+                        return
+            self.fail(f'Missing exact {op} event: {observed!r}')
         path.touch()
-        self.assertTrue(flag.wait(8))
-        added = self.service.take_changes(flag)
-        self.assertIsNotNone(added)
-        self.assertTrue(any(row['op'] == 'add' and row['after']['realName'] == path.name
-                            for row in added), added)
+        wait_for_detail('add', 'after')
         path.unlink()
-        self.assertTrue(flag.wait(8))
-        removed = self.service.take_changes(flag)
-        self.assertIsNotNone(removed)
-        self.assertTrue(any(row['op'] == 'remove' and row['before']['realName'] == path.name
-                            for row in removed), removed)
+        wait_for_detail('remove', 'before')
 
     def test_watch_and_release(self):
         changed = threading.Event()
@@ -170,7 +174,10 @@ class TestProtocol(unittest.TestCase):
             service._notify_change('first', [event])
         self.assertTrue(first.is_set())
         self.assertFalse(second.is_set())
-        self.assertEqual(service.take_changes(first), [event])
+        with service.lock:
+            service.reconcile_watches.add('first')
+        self.assertEqual(service.take_update(first), ([event], True))
+        self.assertNotIn('first', service.reconcile_watches)
         self.assertFalse(first.is_set())
         self.assertEqual(service.take_changes(second), [])
         with service.lock:

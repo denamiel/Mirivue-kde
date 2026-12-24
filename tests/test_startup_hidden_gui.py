@@ -58,7 +58,7 @@ class TestStartupHidden(unittest.TestCase):
         target = folder / 'renommé '
         source.rename(target)
         _wait_native_contract(self.app, lambda: seen(source, False) and seen(target),
-                              'KIO-only rename lost', 5000)
+                              lambda: f'KIO-only rename lost: rows={[[str(r.path) for r in p.model.rows] for p in w.panes]!r}, snapshots={w._visible_snapshots!r}', 5000)
         marker = folder / '.hidden'
         marker.write_text(target.name + '\n')
         _wait_native_contract(self.app, lambda: seen(target, False), 'hidden policy creation lost', 6000)
