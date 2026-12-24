@@ -62,6 +62,9 @@ public:
         synchronize();
     }
 
+    QAbstractItemModel *sourceModel() const { return directory; }
+    QAbstractItemModel *proxyModel() const { return proxy; }
+
     QByteArray currentPath() const
     {
         const auto index = proxy->mapToSource(currentIndex());
@@ -103,6 +106,14 @@ extern "C" {
 void *mirivue_folder_tree_create(void *parent)
 {
     return new FolderTree(static_cast<QWidget *>(parent));
+}
+void *mirivue_folder_tree_source_model(void *view)
+{
+    return static_cast<FolderTree *>(view)->sourceModel();
+}
+void *mirivue_folder_tree_proxy_model(void *view)
+{
+    return static_cast<FolderTree *>(view)->proxyModel();
 }
 void mirivue_folder_tree_set_path(void *view, const char *path)
 {

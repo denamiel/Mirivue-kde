@@ -61,6 +61,11 @@ fi
 if [[ -z "${PULSE_PROP:-}" ]]; then
     export PULSE_PROP='application.name="Mirivue KDE" application.id="org.pdenams.Mirivue.Qt" application.icon_name="org.pdenams.Mirivue.Qt" media.role="video"'
 fi
+# These non-interactive contracts must return their status and diagnostics
+# directly, rather than opening a modal error dialog in a disposable CI VM.
+if [[ "${1:-}" == "--native-places-contract" || "${1:-}" == "--ui-contract" ]]; then
+    exec /usr/bin/python3 -s -m mirivue "$@"
+fi
 mkdir -p -- "${XDG_STATE_HOME:-$HOME/.local/state}/mirivue"
 log_file="${XDG_STATE_HOME:-$HOME/.local/state}/mirivue/dernier-lancement.log"
 if ! /usr/bin/python3 -s -m mirivue "$@" >"$log_file" 2>&1; then

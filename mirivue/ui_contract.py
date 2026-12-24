@@ -136,16 +136,18 @@ def check_native_places(window, application):
         hidden_dir.mkdir()
         window.folders_panel_action.setChecked(True)
         tree = window.folder_tree
-        if not tree.native or tree.widget.model().metaObject().className() != 'KDirSortFilterProxyModel':
+        if (not tree.native or tree.widget.model() is not tree.model
+                or tree.model.metaObject().className() != 'KDirSortFilterProxyModel'):
             raise RuntimeError('KDirSortFilterProxyModel absent du panneau Dossiers')
-        if tree.widget.model().sourceModel().metaObject().className() != 'KDirModel':
+        if (tree.model.sourceModel() is not tree.source_model
+                or tree.source_model.metaObject().className() != 'KDirModel'):
             raise RuntimeError('KDirModel absent du panneau Dossiers')
         _wait_native_contract(application, lambda: tree.current_path() == str(target),
                               'sélection asynchrone du dossier courant absente', 8000)
         print('Panneau Dossiers : chemin courant sélectionné', flush=True)
         tree.widget.expand(tree.widget.currentIndex())
         def tree_children():
-            model = tree.widget.model()
+            model = tree.model
             parent = tree.widget.currentIndex()
             return {model.index(row, 0, parent).data() for row in range(model.rowCount(parent))}
         _wait_native_contract(application, lambda: child.name in tree_children(),
@@ -167,7 +169,7 @@ def check_native_places(window, application):
                               and child.name not in tree_children(),
                               'renommage externe non reflété par KDirModel', 8000)
         print('Panneau Dossiers : renommage externe vérifié', flush=True)
-        model = tree.widget.model()
+        model = tree.model
         parent = tree.widget.currentIndex()
         index = next(model.index(row, 0, parent) for row in range(model.rowCount(parent))
                      if model.index(row, 0, parent).data() == renamed.name)

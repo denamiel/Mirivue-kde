@@ -3,7 +3,7 @@ import ctypes
 import os
 
 import shiboken6
-from PySide6.QtCore import QDir
+from PySide6.QtCore import QAbstractItemModel, QDir, QSortFilterProxyModel
 from PySide6.QtWidgets import QAbstractItemView, QFileSystemModel, QTreeView
 
 from .platform_services import services
@@ -27,10 +27,21 @@ class FolderTree:
                 self.library.mirivue_folder_tree_set_hidden.argtypes = [ctypes.c_void_p, ctypes.c_int]
                 self.library.mirivue_folder_tree_current_path.argtypes = [ctypes.c_void_p]
                 self.library.mirivue_folder_tree_current_path.restype = ctypes.c_char_p
+                source = self.library.mirivue_folder_tree_source_model
+                source.argtypes = [ctypes.c_void_p]
+                source.restype = ctypes.c_void_p
+                proxy = self.library.mirivue_folder_tree_proxy_model
+                proxy.argtypes = [ctypes.c_void_p]
+                proxy.restype = ctypes.c_void_p
                 self.pointer = create(shiboken6.getCppPointer(parent)[0])
                 if not self.pointer:
                     raise RuntimeError('KDirModel returned no tree')
                 self.widget = shiboken6.wrapInstance(self.pointer, QTreeView)
+                # C++ owns both models. Retain the Python wrappers explicitly:
+                # chained temporary model()/sourceModel() wrappers can invalidate
+                # the source wrapper on destruction in Shiboken.
+                self.model = shiboken6.wrapInstance(proxy(self.pointer), QSortFilterProxyModel)
+                self.source_model = shiboken6.wrapInstance(source(self.pointer), QAbstractItemModel)
                 self.native = True
             except (AttributeError, OSError, RuntimeError, ValueError) as error:
                 from .diagnostics import native_fallback
