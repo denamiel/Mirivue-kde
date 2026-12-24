@@ -6,6 +6,7 @@ from .inventory import inventory
 import os
 import json
 from types import SimpleNamespace
+from shiboken6 import isValid
 from PySide6.QtCore import Qt, QEvent, QSize, QTimer, QModelIndex, QPoint, QUrl, QProcess
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QShortcut, QCursor, QPalette
 from PySide6.QtWidgets import QAbstractItemView, QListView, QStackedWidget, QPushButton, QToolButton, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QSizePolicy, QApplication, QLineEdit, QScrollArea, QFrame, QStyle, QHeaderView, QStyleOptionFrame, QStylePainter, QMenu, QMessageBox
@@ -586,6 +587,8 @@ class PaneMixin:
 
     def queue_visible_folder_refresh(self, folder, paths=None):
         """A generic notification dominates the detailed paths for that folder."""
+        if not isValid(self) or self.closing:
+            return
         folder = Path(folder)
         pending = self._visible_delta_paths
         if folder not in pending:
@@ -621,13 +624,14 @@ class PaneMixin:
         self._directory_snapshot_worker = worker
         def finished():
             self._directory_snapshot_worker = None
-            if not self.closing:
+            if isValid(self) and not self.closing and isValid(worker):
                 self._directory_inventory = worker.snapshots
                 self.reconcile_visible_directories()
                 if getattr(self, '_directory_snapshot_pending', False):
                     self._directory_snapshot_pending = False
                     self.visible_timer.start()
-            worker.deleteLater()
+            if isValid(worker):
+                worker.deleteLater()
         worker.finished.connect(finished)
         self.start_runtime_worker(worker, tr('Actualisation des dossiers'))
 
@@ -2163,7 +2167,7 @@ class PaneMixin:
             return
         self.capture_pane()
         for worker in list(getattr(self, tr('_visible_workers'), [])):
-            if worker.isRunning():
+            if isValid(worker) and worker.isRunning():
                 worker.requestInterruption()
                 worker.wait()
         for p in self.panes:

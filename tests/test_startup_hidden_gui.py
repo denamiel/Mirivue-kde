@@ -69,6 +69,38 @@ class TestStartupHidden(unittest.TestCase):
         _wait_native_contract(self.app, lambda: seen(target, False), 'KIO-only deletion lost', 5000)
         self.assertTrue(kio_only())
 
+    def test_late_metadata_and_palette_notifications_after_window_close(self):
+        from unittest.mock import Mock, patch
+        from shiboken6 import delete, isValid
+        from PySide6.QtCore import QCoreApplication, QEvent
+        w = self.window
+        self.settle()
+        callback = Mock()
+        with patch.object(sys, 'excepthook') as exceptions:
+            w.inspect_visible_entries([self.folders[0] / 'note.txt'], callback,
+                                      show_progress=True, read_metadata=False)
+            worker = w._visible_workers[-1]
+            self.assertTrue(worker.wait(5000))
+            # The worker has signalled completion, but its GUI-thread
+            # callback has not necessarily run yet. Reproduce destruction
+            # ordering observed on immediate Ctrl+Q after a file move.
+            w.quit_requested = True
+            w.closing = True
+            self.assertTrue(w.close())
+            if isValid(worker):
+                delete(worker)
+            self.assertFalse(isValid(worker))
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.MetaCall)
+            self.app.processEvents()
+            callback.assert_not_called()
+            self.assertFalse(w.runtime_tasks.running())
+            self.windows.remove(w)
+            delete(w)
+            self.assertFalse(isValid(w))
+            w.refresh_symbolic_icons()
+            self.app.processEvents()
+            exceptions.assert_not_called()
+
     def test_saved_locations_exclude_passwords(self):
         from unittest.mock import patch
         w = self.window

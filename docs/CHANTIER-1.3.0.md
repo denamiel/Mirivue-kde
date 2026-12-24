@@ -122,3 +122,23 @@ mémoire globale des workers KDE, ni de rendu d'une fenêtre). Les caches du
 système ne sont pas purgés artificiellement ; aucun débit réel d'un NAS
 distant n'est simulé. Un échec du témoin est rapporté, un échec du candidat
 fait échouer le banc. Les temps ne sont pas des seuils de réussite.
+
+
+Mesures initiales réussies sur 82e7ca5 (run 51504175955, seconde tentative) :
+pour 50 000 entrées, un inventaire passe de 714 à 565 ms et de 78 616 à
+41 544 KiB de mémoire maximale du processus assistant (-47 %), deux de
+1 204 à 1 095 ms et de 92 516 à 59 540 KiB (-36 %). Premier lot proche
+de 31 ms dans les deux versions. Les mesures précédentes présentaient
+un temps total plus variable, notamment à deux panneaux. En réseau
+local isolé, SMB 1 024 fichiers 221→251 ms et SFTP 122→173 ms :
+le nombre de demandes de parcours passe de 17 à une, mais aucun gain
+de temps réseau n'est démontré. Les deux versions rendent exactement les
+mêmes résultats. Ces mesures n'incluent ni les workers externes ni le
+rendu graphique. Les artefacts de chaque exécution restent la référence.
+
+Une répétition du vrai glisser-déposer Wayland a révélé une course de
+fermeture : une notification de tâche détruite, le rappel de fin de
+lecture des métadonnées et le rafraîchissement différé des icônes
+essayaient d'utiliser des objets Qt déjà détruits. Les rappels liés à
+la fenêtre utilisent désormais son contexte Qt et vérifient leur
+durée de vie ; des tests couvrent les notifications tardives.

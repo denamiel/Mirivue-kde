@@ -12,6 +12,7 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPoint, QSortFilter
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon, QShortcut, QKeySequence, QColor, QFont, QAction, QPixmap, QPalette, QActionGroup
 from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit, QLabel, QCheckBox, QTableView, QFormLayout, QFileDialog, QMessageBox, QMenu, QProgressBar, QProgressDialog, QAbstractItemView, QSplitter, QStyle, QDialog, QDialogButtonBox, QTableWidget, QTableWidgetItem, QComboBox, QSpinBox, QStackedWidget, QTreeWidget, QTreeWidgetItem, QListView, QScrollArea, QInputDialog, QSystemTrayIcon, QButtonGroup, QFrame, QSizePolicy, QToolButton, QToolBar, QTabWidget, QTabBar, QDockWidget
 from types import SimpleNamespace
+from shiboken6 import isValid
 from .platform_services import services
 from .window_geometry import initial_window_size, restore_window_geometry, geometry_to_save
 from .natural_sort import natural_name_key, cached_natural_name_key, string_compare
@@ -1673,7 +1674,7 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         self.disk_timer.timeout.connect(self.update_disk_space)
         self.disk_timer.start(15000)
         self.menu_visibility = MenuVisibility(self, self.navigation_bar, navigation, view_menu)
-        QTimer.singleShot(0, self.refresh_symbolic_icons)
+        QTimer.singleShot(0, self, self.refresh_symbolic_icons)
         QApplication.instance().paletteChanged.connect(self.refresh_symbolic_icons)
         self.tray = QSystemTrayIcon(self.windowIcon(), self)
         self.tray.setToolTip(tr('Mirivue — Your Media, Clearly Organised'))
@@ -1847,6 +1848,8 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
 
     def refresh_symbolic_icons(self, *args):
         tr('Use the active platform icon theme, including for native KIO widgets.')
+        if not isValid(self) or getattr(self, 'closing', False):
+            return
         panes = ([p for tab in self._tabs for p in tab.panes] if hasattr(self, '_tabs')
                  else getattr(self, 'panes', ()))
         for pane in panes:
@@ -5383,6 +5386,8 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
 
     def inspect_visible_entries(self, paths, finished_callback=None, show_progress=False, read_metadata=True):
         tr('Read only direct children that changed; metadata probes are explicit except after deliberate file operations.')
+        if self.closing:
+            return
         changed = {Path(path) for path in paths if Path(path).exists() or Path(path).is_symlink()}
         if not changed:
             return
@@ -5399,16 +5404,19 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         def finished():
             if worker in self._visible_workers:
                 self._visible_workers.remove(worker)
-            worker.deleteLater()
+            if isValid(worker):
+                worker.deleteLater()
+            if not isValid(self) or self.closing:
+                return
             if show_progress:
                 self.bar.hide()
-            if finished_callback is not None and not self.closing:
+            if finished_callback is not None:
                 finished_callback()
             # The watcher can deliver its result after a transfer has already
             # inserted a row and painted its preview. Coalesce all changed
             # entries before starting another KDE preview job.
             if not self._visible_workers and not self.closing:
-                QTimer.singleShot(0, self.refresh_changed_previews)
+                QTimer.singleShot(0, self, self.refresh_changed_previews)
         worker.finished.connect(finished)
         self.start_runtime_worker(worker, tr('Actualisation des métadonnées'))
 
@@ -5427,6 +5435,8 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
 
     def apply_visible_entry(self, row):
         tr('Replace only the rows whose filesystem signature changed.')
+        if not isValid(self) or self.closing:
+            return
         row.is_hidden = local_is_hidden(row.path)
         matches = [pane for pane in self.panes if pane.folder and row.path.parent == Path(pane.folder)]
         if not matches:
@@ -5477,7 +5487,7 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
 
     def refresh_changed_previews(self):
         """Regenerate previews lost while a directory notification replaced rows."""
-        if self.closing or self._visible_workers:
+        if not isValid(self) or self.closing or self._visible_workers:
             return
         waiting = False
         for pane in self.panes:
@@ -5490,18 +5500,20 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
             if pane.model.show_thumbnails:
                 self.run_in_pane(pane, self.start_thumbnails)
         if waiting:
-            QTimer.singleShot(150, self.refresh_changed_previews)
+            QTimer.singleShot(150, self, self.refresh_changed_previews)
 
     def changeEvent(self, event):
         super().changeEvent(event)
+        if getattr(self, 'closing', False):
+            return
         if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange):
             if hasattr(self, tr('panes')):
-                QTimer.singleShot(0, self.update_pane_emphasis)
+                QTimer.singleShot(0, self, self.update_pane_emphasis)
         elif event.type() == QEvent.Type.ActivationChange:
             # Plasma darkens both Dolphin's titlebar and its application
             # chrome when the window becomes inactive.
             if hasattr(self, tr('refresh_symbolic_icons')):
-                QTimer.singleShot(0, self.refresh_symbolic_icons)
+                QTimer.singleShot(0, self, self.refresh_symbolic_icons)
             if self.isActiveWindow() and hasattr(self, tr('external_timer')):
                 if self.external_watcher.directories():
                     self.external_timer.start()

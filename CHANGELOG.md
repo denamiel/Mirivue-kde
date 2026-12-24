@@ -6,7 +6,8 @@ Préversion de qualification, distincte du circuit stable.
 - Application ciblée des événements détaillés de KCoreDirLister et secours Qt lors des interruptions.
 - Panneau Dossiers avec KDirModel et KDirSortFilterProxyModel natifs, chargement à la demande.
 - Recherche récursive SMB/SFTP via KIO, taille et nombre des éléments distants calculés en arrière-plan avec indication des résultats partiels.
-- Banc comparatif reproductible avec 1.2.0 ; aucun gain de performance affirmé avant les mesures.
+- Banc comparatif reproductible avec 1.2.0 ; mémoire du processus KIO auxiliaire réduite sur les grands inventaires (voir le rapport de qualification).
+- Éviter les notifications Qt tardives sur des objets détruits lors de la fermeture après une opération de fichiers.
 
 # 1.2.0 — 23 décembre 2026
 
