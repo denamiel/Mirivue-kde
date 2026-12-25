@@ -13,13 +13,13 @@ jobs:
       - run: dnf -y install git rpm-build python3 cpio
       - uses: actions/checkout@v4
         with:
-          ref: 60853bc75d83d6492a64d4eea569bd86caf60837
+          ref: 984abb6e4d3c5c6612fa8e238e85b07c898688ee
           persist-credentials: false
       - shell: bash
         run: |
           set -euo pipefail
           chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
-          test "$(git rev-parse HEAD)" = 60853bc75d83d6492a64d4eea569bd86caf60837
+          test "$(git rev-parse HEAD)" = 984abb6e4d3c5c6612fa8e238e85b07c898688ee
           test "$(rpm -E %fedora)" = 45
           PYTHONPATH=packaging python3 -c 'from pathlib import Path; from stable_channel import stable_version; assert stable_version(Path.cwd()) is None'
           bash packaging/fedora/Preparer-Sources.sh
