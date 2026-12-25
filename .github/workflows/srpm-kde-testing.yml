@@ -13,22 +13,23 @@ jobs:
       - run: dnf -y install git rpm-build python3 cpio
       - uses: actions/checkout@v4
         with:
-          ref: 26b266b572bbb85ab746396c3eba982f8fa1c81b
+          ref: 60853bc75d83d6492a64d4eea569bd86caf60837
           persist-credentials: false
       - shell: bash
         run: |
           set -euo pipefail
           chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
-          test "$(git rev-parse HEAD)" = 26b266b572bbb85ab746396c3eba982f8fa1c81b
+          test "$(git rev-parse HEAD)" = 60853bc75d83d6492a64d4eea569bd86caf60837
           test "$(rpm -E %fedora)" = 45
           PYTHONPATH=packaging python3 -c 'from pathlib import Path; from stable_channel import stable_version; assert stable_version(Path.cwd()) is None'
           bash packaging/fedora/Preparer-Sources.sh
           (cd packaging/fedora && sha256sum -c SOURCE.sha256)
           mkdir testing
           rpmbuild -bs --define "_sourcedir $PWD/packaging/fedora" --define "_srcrpmdir $PWD/testing" packaging/fedora/mirivue-kde.spec
-          test "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}' testing/*.src.rpm)" = 'mirivue-kde-1.3.0-0.1.rc1.fc45'
-          test "$(rpm --eval '%{lua:print(rpm.vercmp("1.3.0-0.1.rc1","1.2.0-1"))}')" = 1
-          test "$(rpm --eval '%{lua:print(rpm.vercmp("1.3.0-0.1.rc1","1.3.0-1"))}')" = -1
+          test "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}' testing/*.src.rpm)" = 'mirivue-kde-1.3.0-0.2.rc2.fc45'
+          test "$(rpm --eval '%{lua:print(rpm.vercmp("1.3.0-0.2.rc2","1.2.0-1"))}')" = 1
+          test "$(rpm --eval '%{lua:print(rpm.vercmp("1.3.0-0.2.rc2","1.3.0-1"))}')" = -1
+          test "$(rpm --eval '%{lua:print(rpm.vercmp("1.3.0-0.2.rc2","1.3.0-0.1.rc1"))}')" = 1
           mkdir unpacked
           (cd unpacked && rpm2cpio ../testing/*.src.rpm | cpio -id --quiet)
           cmp unpacked/Mirivue-1.3.0-KDE.tar.gz packaging/fedora/Mirivue-1.3.0-KDE.tar.gz
