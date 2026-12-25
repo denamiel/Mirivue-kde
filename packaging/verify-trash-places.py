@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 import time
 
 from PySide6.QtCore import QTimer, QUrl
@@ -12,6 +13,8 @@ from mirivue.native_places_view import NativePlacesView
 
 
 def main():
+    assert sys.argv[1:] in (["nonempty"], ["empty"])
+    expected = sys.argv[1] == "nonempty"
     root = Path(os.environ["MIRIVUE_TEST_TRASH_ROOT"]).resolve()
     # This fixture must never run with the user's real Trash or settings.
     for variable, name in (("HOME", "home"), ("XDG_DATA_HOME", "data"),
@@ -65,20 +68,21 @@ def main():
         return None
 
     wait_for(lambda: trash_index() is not None, "native Trash place missing")
-    index = trash_index()
-    view.scrollTo(index)
-    app.processEvents()
-
     def check_popup(expected):
-        # A previous right click may temporarily change selection. Restore the
-        # active folder through the normal adapter; never left-click Trash.
-        adapter.library.mirivue_places_set_url(
-            adapter.pointer, str(folder).encode())
-        app.processEvents()
+        # Resolve the current model row after layout/visibility settles, not a
+        # QModelIndex captured before KFilePlacesModel has updated its rows.
+        def visible_trash():
+            index = trash_index()
+            if index is None:
+                return False
+            view.scrollTo(index)
+            rect = view.visualRect(index)
+            return rect.isValid() and view.indexAt(rect.center()) == index
+        wait_for(visible_trash, "Trash is not visible at the expected position")
+        index = trash_index()
         assert view.currentIndex() != index, "Trash was already selected"
-        rectangle = view.visualRect(index)
-        assert rectangle.isValid()
-        point = view.viewport().mapToGlobal(rectangle.center())
+        assert not view.selectionModel().isSelected(index), "Trash was already selected"
+        point = view.viewport().mapToGlobal(view.visualRect(index).center())
         completed = []
         error = []
         deadline = time.monotonic() + 6
@@ -117,20 +121,21 @@ def main():
     # has ever opened trash:/. The old implementation remains disabled.
     victim = files / "mirivue-disposable.txt"
     metadata = info / "mirivue-disposable.txt.trashinfo"
-    victim.write_text("test data only")
-    metadata.write_text("[Trash Info]\nPath=" + str(folder / victim.name)
-                        + "\nDeletionDate=2026-12-26T00:00:00\n")
-    status.write_text("[Status]\nEmpty=true\n")
-    check_popup(True)
-    assert victim.read_text() == "test data only"
-    print("Corbeille non vide : clic droit sans navigation, action disponible.", flush=True)
-
-    # Inverse stale state, with no files. The menu must not remain enabled.
-    victim.unlink()
-    metadata.unlink()
-    status.write_text("[Status]\nEmpty=false\n")
-    check_popup(False)
-    print("Corbeille vide : action désactivée après contrôle KIO.", flush=True)
+    if expected:
+        victim.write_text("test data only")
+        metadata.write_text("[Trash Info]\nPath=" + str(folder / victim.name)
+                            + "\nDeletionDate=2026-12-26T00:00:00\n")
+        status.write_text("[Status]\nEmpty=true\n")
+        check_popup(True)
+        assert victim.read_text() == "test data only"
+        print("Corbeille non vide : clic droit sans navigation, action disponible.", flush=True)
+    else:
+        # A fresh application, model, bus and private Trash for the reverse
+        # stale state. No retained model index or previous popup to interfere.
+        assert not list(files.iterdir())
+        status.write_text("[Status]\nEmpty=false\n")
+        check_popup(False)
+        print("Corbeille vide : action désactivée après contrôle KIO.", flush=True)
     parent.close()
     app.processEvents()
 
