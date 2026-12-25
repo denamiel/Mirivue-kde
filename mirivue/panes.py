@@ -6,6 +6,7 @@ from .inventory import inventory
 import os
 import json
 from types import SimpleNamespace
+from shiboken6 import isValid
 from PySide6.QtCore import Qt, QEvent, QSize, QTimer, QModelIndex, QPoint, QUrl, QProcess
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QShortcut, QCursor, QPalette
 from PySide6.QtWidgets import QAbstractItemView, QListView, QStackedWidget, QPushButton, QToolButton, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QSizePolicy, QApplication, QLineEdit, QScrollArea, QFrame, QStyle, QHeaderView, QStyleOptionFrame, QStylePainter, QMenu, QMessageBox
@@ -581,6 +582,110 @@ class PaneMixin:
             operation = 'link' if action == Qt.DropAction.LinkAction else 'copy' if action == Qt.DropAction.CopyAction else 'move'
             QTimer.singleShot(0, lambda: self.drop_operation(paths, destination, operation))
 
+    def visible_folder_snapshot(self, folder):
+        return getattr(self, '_directory_inventory', {}).get(Path(folder))
+
+    def queue_visible_folder_refresh(self, folder, paths=None):
+        """A generic notification dominates the detailed paths for that folder."""
+        if not isValid(self) or self.closing:
+            return
+        folder = Path(folder)
+        pending = self._visible_delta_paths
+        if folder not in pending:
+            pending[folder] = None if paths is None else set(paths)
+        elif paths is None:
+            pending[folder] = None
+        elif pending[folder] is not None:
+            pending[folder].update(paths)
+            if len(pending[folder]) > 4096:
+                pending[folder] = None
+        self.visible_timer.start()
+
+    def sync_visible_directories(self, only_dirty=False):
+        if self.closing:
+            return
+        if not only_dirty:
+            # Explicit synchronization (e.g. after a transfer) covers all
+            # visible folders, even if a narrower watcher event is queued.
+            self._visible_delta_paths.update((folder, None) for folder in self._visible_snapshots)
+        if getattr(self, '_directory_snapshot_worker', None) is not None:
+            self._directory_snapshot_pending = True
+            return
+        if any(p.scanning for p in self.panes) or self.move_worker is not None or getattr(self, '_metadata_worker', None):
+            self.visible_timer.start()
+            return
+        from .directory_listing import DirectorySnapshotWorker
+        pending, self._visible_delta_paths = self._visible_delta_paths, {}
+        folders = {folder: baseline for folder, baseline in self._visible_snapshots.items()
+                   if not pending or folder in pending}
+        if not folders:
+            return
+        worker = DirectorySnapshotWorker(folders, pending)
+        self._directory_snapshot_worker = worker
+        def finished():
+            self._directory_snapshot_worker = None
+            if isValid(self) and not self.closing and isValid(worker):
+                self._directory_inventory = worker.snapshots
+                self.reconcile_visible_directories()
+                if getattr(self, '_directory_snapshot_pending', False):
+                    self._directory_snapshot_pending = False
+                    self.visible_timer.start()
+            if isValid(worker):
+                worker.deleteLater()
+        worker.finished.connect(finished)
+        self.start_runtime_worker(worker, tr('Actualisation des dossiers'))
+
+    def reconcile_visible_directories(self):
+        if self.closing:
+            return
+        if any((p.scanning for p in getattr(self, tr('panes'), []))) or self.move_worker is not None or getattr(self, tr('_metadata_worker'), None):
+            self._visible_delta_paths.update((folder, None) for folder in self._visible_snapshots)
+            self.visible_timer.start()
+            return
+        changed = set()
+        removed = set()
+        for folder, old in list(self._visible_snapshots.items()):
+            current = self.visible_folder_snapshot(folder)
+            if current is None:
+                continue
+            self._visible_snapshots[folder] = current
+            marker = folder / '.hidden'
+            if old is not None and old.get(marker) != current.get(marker):
+                # Re-evaluate membership incrementally, preserving selection,
+                # scroll position and header widths rather than reloading.
+                changed.update(path for path in current if path != marker)
+            # A newly displayed file may be moved again before the directory
+            # watcher has recorded its arrival. Also reconcile known rows,
+            # otherwise neither snapshot contains that now-missing source.
+            current_names = {path.name for path in current}
+            for pane in self.panes:
+                if not self.watched_local_folder(pane) or Path(pane.folder).resolve() != folder:
+                    continue
+                removed.update(row.path for row in pane.model.inventory_rows()
+                               if row.path.parent == Path(pane.folder)
+                               and row.path.name not in current_names
+                               and not row.path.exists() and not row.path.is_symlink())
+            if old is None:
+                known = {row.path: row for pane in self.panes if self.watched_local_folder(pane) and Path(pane.folder).resolve() == folder for row in pane.model.inventory_rows()}
+                changed.update(path for path, value in current.items()
+                               if path not in known or not known[path].file_signature
+                               or known[path].file_signature[2:] != (value[2], value[1])
+                               or known[path].is_hidden != value[3])
+                continue
+            changed.update((path for path, value in current.items() if old.get(path) != value))
+            removed.update((path for path in old if path not in current))
+        if removed:
+            for pane in self.panes:
+                if not pane.folder:
+                    continue
+                direct = {path for path in removed if path.parent == Path(pane.folder)}
+                if direct:
+                    pane.model.remove_paths(direct)
+            self.update_summary()
+        if not changed:
+            return
+        self.inspect_visible_entries(changed, read_metadata=False)
+
     def release_inventory(self, pane):
         changed = getattr(pane, 'inventory_changed', None)
         if changed is not None:
@@ -597,12 +702,20 @@ class PaneMixin:
             def refresh():
                 if self.scanning or self.search_active or self.move_worker is not None:
                     return
+                # A dead service must restore the local fallback before
+                # waiting for a restart or notifying the user.
+                if not Location.from_value(self.folder).is_uri and not inventory.watch_ready(changed):
+                    self.watch_visible_directories()
                 if inventory.retry_suspended():
                     if not getattr(pane, 'inventory_warning', False):
                         self.show_activity_message(tr('Service KIO interrompu à répétition. Actualisez pour réessayer.'))
                         pane.inventory_warning = True
                     return
-                changed.clear()
+                changes, reconcile = inventory.take_update(changed)
+                if (Location.from_value(self.folder).is_uri
+                        and inventory.subscribed(changed)
+                        and self.apply_remote_inventory_delta(pane, changes)):
+                    return
                 if (Location.from_value(self.folder).is_uri
                         or getattr(pane, 'network_folder', None) == self.folder
                         or not inventory.subscribed(changed)):
@@ -613,9 +726,63 @@ class PaneMixin:
                             pane.pending_transfer_selection = (self.folder, names)
                     self.scan()
                 else:
+                    from .inventory_delta import local_delta_paths
                     self.watch_visible_directories()
-                    self.visible_timer.start()
+                    folder = Path(self.folder).resolve()
+                    paths = None if reconcile else local_delta_paths(self.folder, changes)
+                    # A symlinked directory may be represented by its real
+                    # path in the snapshot; never translate child identities.
+                    if folder != Path(self.folder):
+                        paths = None
+                    if paths is None or paths:
+                        self.queue_visible_folder_refresh(folder, paths)
             self.run_in_pane(pane, refresh)
+
+    def apply_remote_inventory_delta(self, pane, changes):
+        """Apply validated changes without resetting the model or selection."""
+        from .inventory_delta import remote_delta_plan
+        model = self.model
+        if not model.complete_inventory or getattr(pane, 'pending_transfer_selection', None):
+            return False
+        if QUrl(str(self.folder)).scheme() not in ('smb', 'sftp'):
+            return False
+
+        def lookup(path):
+            positions = model.positions_for_path(path)
+            if len(positions) > 1 or (positions and path in model.hidden_rows):
+                raise ValueError('Duplicate inventory identity')
+            return model.rows[positions[0]] if positions else model.hidden_rows.get(path)
+
+        plan = remote_delta_plan(self.folder, changes, lookup)
+        if plan is None:
+            return False
+        if not plan:
+            return True
+        removed = {path for path, row in plan.items() if row is None}
+        if removed:
+            model.remove_paths(removed)
+        additions = []
+        for path, row in plan.items():
+            if row is None:
+                continue
+            positions = model.positions_for_path(path)
+            if positions:
+                # Replacement in place keeps selection and persistent indices.
+                index = positions[0]
+                model.row_icons.pop(path, None)
+                model.thumbnails.pop(path, None)
+                model.rows[index] = row
+                model.dataChanged.emit(model.index(index, 0), model.index(index, model.columnCount() - 1))
+            elif row.is_hidden and not pane.hidden_state:
+                model.hidden_rows[path] = row
+            else:
+                additions.append(row)
+        model.add_preliminary(additions)
+        self.update_empty_state()
+        self.update_summary()
+        if any(row is not None and row.is_dir for row in plan.values()):
+            QTimer.singleShot(0, self.pane_callback(self.start_folder_sizes))
+        return True
 
     def subscribe_inventory(self, pane):
         self.release_inventory(pane)
@@ -629,21 +796,44 @@ class PaneMixin:
         return (pane.folder and not Location.from_value(pane.folder).is_uri
                 and getattr(pane, 'network_folder', None) != pane.folder and not pane.scanning)
 
+    def visible_hidden_policy_changed(self, filename):
+        # .hidden can be edited in place without a directory notification.
+        self.queue_visible_folder_refresh(Path(filename).parent)
+        self.watch_visible_directories()
+
     def watch_visible_directories(self):
         if self.closing or not hasattr(self, tr('visible_watcher')):
             return
         folders = set()
+        fallback = set()
         for pane in getattr(self, tr('panes'), []):
             if not self.watched_local_folder(pane):
                 continue
-            folders.add(str(Path(pane.folder).resolve()))
+            folder = str(Path(pane.folder).resolve())
+            folders.add(folder)
+            changed = getattr(pane, 'inventory_changed', None)
+            # Recursive/search/alias/incomplete views retain their fallback.
+            # A folder shared by two panes needs Qt if either is uncovered.
+            if (str(pane.folder) != folder or pane.search_active
+                    or not pane.model.complete_inventory or changed is None
+                    or not inventory.watch_ready(changed)):
+                fallback.add(folder)
         old = self.visible_watcher.directories()
-        remove = [path for path in old if path not in folders]
+        remove = [path for path in old if path not in fallback]
         if remove:
             self.visible_watcher.removePaths(remove)
-        add = [path for path in folders if path not in old]
+        add = [path for path in fallback if path not in old]
         if add:
             self.visible_watcher.addPaths(add)
+        # A narrowly scoped file watch covers edits/replacements of .hidden
+        # without retaining a second watcher on the entire healthy folder.
+        markers = {str(Path(folder) / '.hidden') for folder in folders
+                   if (Path(folder) / '.hidden').is_file()}
+        watched_markers = set(self.visible_watcher.files())
+        if watched_markers - markers:
+            self.visible_watcher.removePaths(list(watched_markers - markers))
+        if markers - watched_markers:
+            self.visible_watcher.addPaths(list(markers - watched_markers))
         # Reconfiguring watches for one pane must not discard pending changes
         # in the other. In particular, a native KIO drop may just have removed
         # a source while its directoryChanged notification is still queued.
@@ -1790,6 +1980,7 @@ class PaneMixin:
         return lambda *args: self.run_in_pane(pane, callback, *args)
 
     def sync_pane_controls(self, update_emphasis=True, refresh_disk=True):
+        self.sync_folder_tree()
         native_places = getattr(self, 'native_places', None)
         if native_places is not None:
             native_places.set_url(self.folder)
@@ -1976,7 +2167,7 @@ class PaneMixin:
             return
         self.capture_pane()
         for worker in list(getattr(self, tr('_visible_workers'), [])):
-            if worker.isRunning():
+            if isValid(worker) and worker.isRunning():
                 worker.requestInterruption()
                 worker.wait()
         for p in self.panes:

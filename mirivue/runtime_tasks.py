@@ -44,7 +44,7 @@ class RuntimeTaskRegistry(QObject):
         return thread
 
     def _forget(self, key: int) -> None:
-        if self._threads.pop(key, None) is not None:
+        if self._threads.pop(key, None) is not None and isValid(self) and isValid(self._owner):
             self.changed.emit(len(self.running()))
 
     def running(self) -> list[QThread]:

@@ -6,12 +6,14 @@
 #include <QJsonObject>
 #include <QUrl>
 #include <KCoreDirLister>
+#include <KDirWatch>
 #include <KIO/Job>
 #include <KIO/ListJob>
 #include <QFile>
 #include <QTextStream>
 #include <QSet>
 #include <fcntl.h>
+#include <memory>
 
 #include <QSocketNotifier>
 #include <QHash>
@@ -25,7 +27,10 @@ static QJsonObject serializeItem(const KFileItem &item)
     return QJsonObject{
         {"name", item.text()}, {"realName", item.name()}, {"url", item.url().toString()},
         {"hidden", item.isHidden()}, {"directory", item.isDir()},
+        {"link", item.isLink()}, {"sizeKnown", entry.contains(KIO::UDSEntry::UDS_SIZE)},
         {"size", static_cast<qint64>(item.size())},
+        {"device", QString::number(entry.numberValue(KIO::UDSEntry::UDS_DEVICE_ID, 0))},
+        {"inode", QString::number(entry.numberValue(KIO::UDSEntry::UDS_INODE, 0))},
         {"modified", static_cast<qint64>(entry.numberValue(KIO::UDSEntry::UDS_MODIFICATION_TIME))},
         {"accessed", static_cast<qint64>(entry.numberValue(KIO::UDSEntry::UDS_ACCESS_TIME))},
         {"localPath", entry.stringValue(KIO::UDSEntry::UDS_LOCAL_PATH)},
@@ -65,6 +70,21 @@ class Inventory : public QObject
         }
     }
 
+    void announceWatchReady(const QString &id)
+    {
+        auto *lister = active.value(id, nullptr);
+        if (!lister || !lister->property("guardElapsed").toBool() ||
+            !lister->property("listed").toBool() || snapshots.contains(id) ||
+            lister->property("watchReady").toBool()) return;
+        const auto folder = QFileInfo(lister->url().toLocalFile()).canonicalFilePath();
+        if (folder.isEmpty() || !KDirWatch::self()->contains(folder)) return;
+        lister->setProperty("watchReady", true);
+        // Reconcile changes that may precede the initial KIO baseline before
+        // asking the GUI to retire its redundant directory watcher.
+        sendEvent(id, "changed");
+        sendEvent(id, "watch-ready");
+    }
+
     // A cached completed() can precede a pending update shared with a
     // different lister. Read an independent, streaming snapshot in this case.
     void snapshot(const QString &id, const QUrl &url)
@@ -101,7 +121,86 @@ class Inventory : public QObject
                 release(id);
             } else {
                 sendEvent(id, "done");
+                announceWatchReady(id);
             }
+        });
+    }
+
+    // KIO owns recursion and worker scheduling (including non-following of
+    // directory symlinks). It prefixes UDS_NAME for descendants. Only the
+    // supported hierarchical remote protocols use this path; the local
+    // lister still handles .hidden files and special KIO schemes separately.
+    void recursiveSnapshot(const QString &id, const QUrl &url, bool showHidden)
+    {
+        auto flags = KIO::ListJob::ListFlags{};
+        if (showHidden) flags |= KIO::ListJob::ListFlag::IncludeHidden;
+        auto *job = KIO::listRecursive(url, KIO::HideProgressInfo, flags);
+        snapshots.insert(id, job);
+        struct State {
+            QSet<QString> seen;
+            QSet<QString> hiddenFolders;
+            bool partial = false;
+        };
+        auto state = std::make_shared<State>();
+        connect(job, &KIO::ListJob::subError, this, [state](KIO::ListJob *, KIO::ListJob *) {
+            // ListJob documents that a subdirectory error need not fail the
+            // parent. Do not silently report an incomplete result as complete.
+            state->partial = true;
+        });
+        connect(job, &KIO::ListJob::entries, this, [=](KIO::Job *, const KIO::UDSEntryList &entries) {
+            QJsonArray batch;
+            for (const auto &entry : entries) {
+                const auto relative = entry.stringValue(KIO::UDSEntry::UDS_NAME);
+                if (relative == "." || relative == "..") continue;
+                const auto segments = relative.split(QLatin1Char('/'));
+                if (segments.contains(QString()) || segments.contains(QStringLiteral(".")) ||
+                    segments.contains(QStringLiteral(".."))) {
+                    state->partial = true;
+                    continue;
+                }
+                const auto item = KFileItem(entry, job->url(), true, true);
+                auto expected = url;
+                auto base = expected.path();
+                if (!base.endsWith(QLatin1Char('/'))) base += QLatin1Char('/');
+                expected.setPath(base + relative);
+                // Reject a worker's unexpected cross-directory/host identity.
+                if (!item.url().matches(expected, QUrl::StripTrailingSlash | QUrl::RemoveUserInfo)) {
+                    state->partial = true;
+                    continue;
+                }
+                if (state->seen.contains(relative)) continue;
+                state->seen.insert(relative);
+                const auto leaf = segments.constLast();
+                const auto parent = relative.section(QLatin1Char('/'), 0, -2);
+                bool hidden = item.isHidden();
+                QString ancestor;
+                for (qsizetype i = 0; i + 1 < segments.size(); ++i) {
+                    if (!ancestor.isEmpty()) ancestor += QLatin1Char('/');
+                    ancestor += segments.at(i);
+                    if (state->hiddenFolders.contains(ancestor)) hidden = true;
+                }
+                if (item.isDir() && hidden) state->hiddenFolders.insert(relative);
+                if (!showHidden && hidden) continue;
+                auto row = serializeItem(item);
+                row.insert("url", expected.toString());
+                row.insert("name", item.text().section(QLatin1Char('/'), -1));
+                row.insert("realName", leaf);
+                row.insert("relativeParent", segments.size() > 1 ? parent : QStringLiteral("."));
+                row.insert("hidden", hidden);
+                batch.append(row);
+                if (batch.size() == 256) {
+                    sendEvent(id, "items", batch);
+                    batch = {};
+                }
+            }
+            if (!batch.isEmpty()) sendEvent(id, "items", batch);
+        });
+        connect(job, &KJob::result, this, [=](KJob *) {
+            snapshots.remove(id);
+            if (job->error() || state->partial)
+                sendEvent(id, "error", {}, QStringLiteral("Recursive inventory incomplete"));
+            else
+                sendEvent(id, "done");
         });
     }
 
@@ -117,36 +216,109 @@ public:
             return;
         }
         const bool watch = message.value("watch").toBool();
+        if (message.value("recursive").toBool()) {
+            if (watch || (url.scheme() != "smb" && url.scheme() != "sftp")) {
+                sendEvent(id, "error", {}, QStringLiteral("Unsupported recursive inventory"));
+                return;
+            }
+            recursiveSnapshot(id, url, message.value("showHidden").toBool());
+            return;
+        }
+        // One-shot requests have no subscription lifecycle. Use the same
+        // independent, streaming KIO snapshot whether the folder is shared
+        // with a watched pane or not.
+        if (!watch) {
+            snapshot(id, url);
+            return;
+        }
         // An in-use URL can report a cached completion *before* KIO
         // reconciles its contents, even with Reload.
         bool shared = false;
         for (auto *other : active) {
             if (other->url().matches(url, QUrl::StripTrailingSlash)) shared = true;
         }
-        if (shared && !watch) {
-            snapshot(id, url);
-            return;
-        }
         auto *lister = new KCoreDirLister(this);
         active.insert(id, lister);
         lister->setAutoErrorHandlingEnabled(false);
-        lister->setAutoUpdate(watch);
+        lister->setAutoUpdate(true);
         lister->setShowHiddenFiles(true);
         if (url.isLocalFile()) {
             lister->setDelayedMimeTypes(true);
             lister->setRequestMimeTypeWhileListing(false);
         }
         auto changed = [=] {
-            if (lister->property("listed").toBool()) sendEvent(id, "changed");
+            if (active.value(id) == lister && lister->property("listed").toBool())
+                sendEvent(id, "changed");
         };
-        if (watch && url.isLocalFile()) {
+        // Events that arrive during an independent shared snapshot cannot be
+        // ordered relative to that baseline. Send an invalidation instead.
+        auto delta = [=](const QJsonArray &entries) {
+            if (active.value(id) != lister || !lister->property("listed").toBool()) return;
+            if (snapshots.contains(id)) { changed(); return; }
+            for (const auto &value : entries) {
+                const auto row = value.toObject();
+                for (const auto key : {"before", "after"}) {
+                    const auto item = row.value(key).toObject();
+                    if (item.isEmpty()) continue;
+                    const auto name = item.value("realName").toString();
+                    const QUrl itemUrl(item.value("url").toString());
+                    if (name.isEmpty() || name == "." || name == ".." ||
+                        name == ".hidden" || !itemUrl.isValid() || itemUrl.scheme().isEmpty()) {
+                        changed();
+                        return;
+                    }
+                }
+            }
+            if (!entries.isEmpty()) sendEvent(id, "delta", entries);
+        };
+        auto itemDelta = [=](const KFileItemList &items, const char *op, const char *key) {
+            if (items.size() > 256) { changed(); return; }
+            QJsonArray entries;
+            for (const auto &item : items)
+                entries.append(QJsonObject{{"op", QString::fromLatin1(op)},
+                                           {QString::fromLatin1(key), serializeItem(item)}});
+            delta(entries);
+        };
+        if (url.isLocalFile()) {
+            // Observe the existing KDE directory watch; do not add another
+            // watch. A directory membership notification cannot prove that
+            // every old/new item delta was delivered (e.g. external rename).
+            // Preserve item deltas for consumers, but request reconciliation
+            // of directory membership through the independent snapshot.
+            const auto directory = QFileInfo(url.toLocalFile()).canonicalFilePath();
+            auto membership = [=](const QString &path) {
+                if (active.value(id) == lister && lister->property("listed").toBool()
+                        && QDir::cleanPath(path) == directory)
+                    sendEvent(id, "reconcile");
+            };
+            auto *watcher = KDirWatch::self();
+            connect(watcher, &KDirWatch::dirty, lister, membership);
+            connect(watcher, &KDirWatch::created, lister, membership);
+            connect(watcher, &KDirWatch::deleted, lister, membership);
             // Cover the interval before the KDirWatch backend is armed.
             auto *guard = new QFileSystemWatcher({url.toLocalFile()}, lister);
             connect(guard, &QFileSystemWatcher::directoryChanged, lister, changed);
-            QTimer::singleShot(1500, guard, &QObject::deleteLater);
+            QTimer::singleShot(1500, guard, [=] {
+                lister->setProperty("guardElapsed", true);
+                announceWatchReady(id);
+                guard->deleteLater();
+            });
         }
-        connect(lister, &KCoreDirLister::itemsDeleted, this, changed);
-        connect(lister, &KCoreDirLister::refreshItems, this, changed);
+        connect(lister, &KCoreDirLister::itemsDeleted, this, [=](const KFileItemList &items) {
+            itemDelta(items, "remove", "before");
+        });
+        connect(lister, &KCoreDirLister::refreshItems, this,
+                [=](const QList<std::pair<KFileItem, KFileItem>> &items) {
+            if (items.size() > 256) { changed(); return; }
+            QJsonArray entries;
+            for (const auto &pair : items)
+                entries.append(QJsonObject{{"op", "refresh"}, {"before", serializeItem(pair.first)},
+                                           {"after", serializeItem(pair.second)}});
+            delta(entries);
+        });
+        connect(lister, &KCoreDirLister::clear, this, changed);
+        connect(lister, &KCoreDirLister::clearDir, this, changed);
+        connect(lister, &KCoreDirLister::redirection, this, changed);
         auto publish = [id](const KFileItemList &items) {
             QJsonArray batch;
             for (const auto &item : items) {
@@ -159,7 +331,7 @@ public:
             if (!batch.isEmpty()) sendEvent(id, "items", batch);
         };
         connect(lister, &KCoreDirLister::newItems, this, [=](const KFileItemList &items) {
-            if (lister->property("listed").toBool()) changed();
+            if (lister->property("listed").toBool()) itemDelta(items, "add", "after");
             else if (!shared) publish(items);
         });
         connect(lister, qOverload<>(&KCoreDirLister::completed), this, [=] {
@@ -171,7 +343,7 @@ public:
                     return;
                 }
                 sendEvent(id, "done");
-                if (!watch) release(id);
+                announceWatchReady(id);
             });
         });
         auto fail = [=](const QString &reason) {

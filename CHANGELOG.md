@@ -1,3 +1,18 @@
+# 1.3.0-rc.2 — 26 décembre 2026
+
+- Corriger « Vider la corbeille » au clic droit du panneau Emplacements, même si la corbeille n’a pas été ouverte. Vérifier son contenu par KIO de manière asynchrone, sans modifier la navigation ni la confirmation avant suppression.
+
+# 1.3.0-rc.1 — 24 décembre 2026
+
+Préversion de qualification, distincte du circuit stable.
+
+- Inventaires KIO ponctuels progressifs, sans abonnement persistant.
+- Application ciblée des événements détaillés de KCoreDirLister et secours Qt lors des interruptions.
+- Panneau Dossiers avec KDirModel et KDirSortFilterProxyModel natifs, chargement à la demande.
+- Recherche récursive SMB/SFTP via KIO, taille et nombre des éléments distants calculés en arrière-plan avec indication des résultats partiels.
+- Banc comparatif reproductible avec 1.2.0 ; mémoire du processus KIO auxiliaire réduite sur les grands inventaires (voir le rapport de qualification).
+- Éviter les notifications Qt tardives sur des objets détruits lors de la fermeture après une opération de fichiers.
+
 # 1.2.0 — 23 décembre 2026
 
 - Corriger « Tout sélectionner » et « Inverser la sélection » dans le menu Édition, même lorsque la vue de fichiers ne détient pas le focus. Préserver les raccourcis et les champs de saisie.

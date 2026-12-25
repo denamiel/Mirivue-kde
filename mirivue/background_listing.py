@@ -147,13 +147,23 @@ class KioRemoteSearchWorker(RecursiveSearchWorker):
             if not self.isInterruptionRequested():
                 self.notice.emit(trf('Impossible de lire : \x1f0\x1f', QUrl(location).toDisplayString()))
 
-    def run(self):
-        from .metadata import remote_entry
+    def search_items(self):
+        from .platform_services import services
         from urllib.parse import quote
-        from .media import AUDIO_EXT, IMAGE_EXT
-        pending = deque([(self.location, tr('.'))])
+        if self.recursive and QUrl(self.location).scheme() in ('smb', 'sftp'):
+            try:
+                for batch in services.recursive_inventory_batches(
+                        self.location, self.isInterruptionRequested, self.show_hidden):
+                    for item in batch:
+                        yield item, str(item.get('relativeParent', '.'))
+            except OSError:
+                if not self.isInterruptionRequested():
+                    self.notice.emit(trf('Impossible de lire : \x1f0\x1f', QUrl(self.location).toDisplayString()))
+            return
+        # Special KIO URLs and local file:// retain their established visibility
+        # policy, including the local .hidden file.
+        pending = deque([(self.location, '.')])
         seen = set()
-        batch = []
         while pending and not self.isInterruptionRequested():
             location, relative = pending.popleft()
             if location in seen:
@@ -162,42 +172,57 @@ class KioRemoteSearchWorker(RecursiveSearchWorker):
             for item in self.remote_items(location):
                 if self.isInterruptionRequested():
                     return
-                name = str(item.get(tr('name'), ''))
+                name = str(item.get('name', ''))
                 if not name or (not self.show_hidden and kio_is_hidden(item)):
                     continue
-                is_dir = bool(item.get(tr('directory')))
-                url = str(item.get(tr('url'), ''))
-                if not url:
-                    url = location.rstrip('/') + '/' + quote(name)
-                self.scanned += 1
-                if is_dir and self.recursive:
-                    pending.append((url, name if relative == tr('.') else relative + '/' + name))
-                matched = (fnmatch.fnmatchcase(name.casefold(), self.query)
-                           if any(c in self.query for c in '*?[') else self.query in name.casefold())
-                if self.query and not matched:
-                    continue
-                suffix = Path(name).suffix.lower()
-                media_kind = ('video' if suffix in EXTENSIONS else 'audio' if suffix in AUDIO_EXT
-                              else 'image' if suffix in IMAGE_EXT else 'other')
-                if self.kind == 'folders' and not is_dir or self.kind == 'files' and is_dir:
-                    continue
-                if self.kind in ('video', 'audio', 'image', 'other') and (is_dir or media_kind != self.kind):
-                    continue
-                row = remote_entry(url, name, is_dir, item.get(tr('size'), 0), item.get(tr('modified'), 0), item.get(tr('mime'), ''),
-                accessed=item.get('accessed', 0), original_path=item.get('originalPath', ''),
-                deleted=item.get('deleted', ''), local_path=item.get('localPath', ''), hidden=kio_is_hidden(item))
-                row.values[12] = relative
-                row.sort_values[12] = relative.casefold()
-                batch.append(row)
-                self.found += 1
-                if len(batch) >= 128:
-                    self.listed.emit(batch)
-                    batch = []
-                if self.scanned % 256 == 0:
-                    self.progress.emit(self.scanned, self.found, QUrl(location).toDisplayString())
+                if not item.get('url'):
+                    item = dict(item, url=location.rstrip('/') + '/' + quote(name))
+                if item.get('directory') and self.recursive and not item.get('link'):
+                    pending.append((item['url'], name if relative == '.' else relative + '/' + name))
+                yield item, relative
+
+    def run(self):
+        from .metadata import remote_entry
+        from .media import AUDIO_EXT, IMAGE_EXT
+        batch = []
+        for item, relative in self.search_items():
+            if self.isInterruptionRequested():
+                return
+            name = str(item.get('name', ''))
+            url = str(item.get('url', ''))
+            if not name or not url or (not self.show_hidden and kio_is_hidden(item)):
+                continue
+            is_dir = bool(item.get('directory'))
+            self.scanned += 1
+            if self.scanned % 256 == 0:
+                self.progress.emit(self.scanned, self.found, QUrl(self.location).toDisplayString())
+            matched = (fnmatch.fnmatchcase(name.casefold(), self.query)
+                       if any(c in self.query for c in '*?[') else self.query in name.casefold())
+            if self.query and not matched:
+                continue
+            suffix = Path(name).suffix.lower()
+            media_kind = ('video' if suffix in EXTENSIONS else 'audio' if suffix in AUDIO_EXT
+                          else 'image' if suffix in IMAGE_EXT else 'other')
+            if self.kind == 'folders' and not is_dir or self.kind == 'files' and is_dir:
+                continue
+            if self.kind in ('video', 'audio', 'image', 'other') and (is_dir or media_kind != self.kind):
+                continue
+            row = remote_entry(url, name, is_dir, item.get('size', 0), item.get('modified', 0), item.get('mime', ''),
+                               accessed=item.get('accessed', 0), original_path=item.get('originalPath', ''),
+                               deleted=item.get('deleted', ''), local_path=item.get('localPath', ''),
+                               hidden=kio_is_hidden(item), real_name=item.get('realName', ''),
+                               remote_link=bool(item.get('link')))
+            row.values[12] = relative
+            row.sort_values[12] = relative.casefold()
+            batch.append(row)
+            self.found += 1
+            if len(batch) >= 128:
+                self.listed.emit(batch)
+                batch = []
         if batch and not self.isInterruptionRequested():
             self.listed.emit(batch)
         self.progress.emit(self.scanned, self.found, QUrl(self.location).toDisplayString())
+
 
 def listed_media_entry(path, cancelled=lambda: False, *, hidden=None, defer_cache=False):
     """Use validated cache data and repair only legacy missing durations."""
@@ -270,11 +295,44 @@ class FolderSizeWorker(QThread):
     def cancel(self):
         self.requestInterruption()
 
+    def remote_size(self, folder):
+        from .platform_services import services
+        total, complete = 0, True
+        seen_inodes = set()
+        try:
+            batches = (services.inventory_batches(folder, self.isInterruptionRequested)
+                       if self.mode == 'count' else
+                       services.recursive_inventory_batches(folder, self.isInterruptionRequested))
+            for batch in batches:
+                for item in batch:
+                    if self.isInterruptionRequested():
+                        return total, False
+                    if self.mode == 'count':
+                        total += 1
+                    elif not item.get('directory') and not item.get('link'):
+                        identity = (item.get('device'), item.get('inode'))
+                        if all(value and value != '0' for value in identity):
+                            if identity in seen_inodes:
+                                continue
+                            seen_inodes.add(identity)
+                        size = item.get('size')
+                        if not item.get('sizeKnown') or not isinstance(size, int) or size < 0:
+                            complete = False
+                        else:
+                            total += size
+        except OSError:
+            complete = False
+        return total, complete
+
     def run(self):
         results = []
         for folder in self.folders:
             if self.isInterruptionRequested():
                 return
+            if isinstance(folder, str):
+                value, complete = self.remote_size(folder)
+                results.append((folder, value, complete))
+                continue
             if folder.is_symlink():
                 results.append((folder, 0, False))
                 continue

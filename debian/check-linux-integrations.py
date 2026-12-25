@@ -108,6 +108,61 @@ class Kde:
         child, = [entry["url"] for entry in entries if entry["realName"] == "exemple.txt"]
         self.request("copy", [child], destination.as_uri())
 
+    def check_remote_inventory(self, url):
+        from mirivue.background_listing import FolderSizeWorker, KioRemoteSearchWorker
+        from mirivue.inventory import inventory
+        from PySide6.QtCore import QUrl
+
+        root = url.rstrip('/') + '/recherche-kio'
+        protocol = QUrl(url).scheme()
+        visible = {'match-racine.txt', 'match-é%.txt'}
+        if protocol == 'sftp':
+            visible.add('match-espace ')
+        rows, warnings = [], []
+        worker = KioRemoteSearchWorker(root, 'match')
+        worker.listed.connect(rows.extend)
+        worker.notice.connect(warnings.append)
+        worker.run()
+        assert not warnings, warnings
+        assert {row.real_name for row in rows} == visible, [(row.real_name, row.values[12]) for row in rows]
+        assert len(rows) == len(visible)
+        for row in rows:
+            uri = QUrl(row.path)
+            assert uri.fileName() == row.real_name, row.real_name
+            assert row.values[12] == ('.' if row.real_name == 'match-racine.txt' else 'visible')
+        # All files, including hidden ones, count towards logical size; linked
+        # directory entries are not followed. No second auth or local mount.
+        sizes = []
+        size_worker = FolderSizeWorker([root], 'size')
+        size_worker.results_ready.connect(lambda result, _mode: sizes.extend(result))
+        size_worker.run()
+        assert sizes == [(root, 17 if protocol == 'sftp' else 15, True)], sizes
+        counts = []
+        count_worker = FolderSizeWorker([root], 'count')
+        count_worker.results_ready.connect(lambda result, _mode: counts.extend(result))
+        count_worker.run()
+        assert counts == [(root, 4 if protocol == 'sftp' else 3, True)], counts
+        if protocol == 'sftp':
+            incomplete = url.rstrip('/') + '/inaccessible-kio'
+            partial = []
+            try:
+                for batch in self.services.recursive_inventory_batches(incomplete, lambda: False):
+                    partial.extend(batch)
+            except OSError:
+                assert any(item['realName'] == 'match-accessible.txt' for item in partial)
+            else:
+                raise AssertionError('KIO a présenté un inventaire partiel comme complet')
+        # Stop exactly this request after its first batch, without killing the
+        # shared KIO service. A subsequent independent inventory must succeed.
+        stream = self.services.recursive_inventory_batches(root, lambda: False)
+        assert next(stream)
+        process = inventory.process
+        stream.close()
+        assert not inventory.requests
+        assert self.services.list_kio_location(root)
+        assert inventory.process is process
+        print(f"Recherche, taille, nombre et annulation KIO vérifiés sur {protocol}", flush=True)
+
     def check_media(self, directory):
         from PySide6.QtCore import QItemSelectionModel, QThread
         from PySide6.QtTest import QTest
@@ -213,6 +268,8 @@ def run(backend):
                 backend.download(url, target)
                 assert (target / "exemple.txt").read_bytes() == expected
             print(f"Copie et contenu vérifiés depuis {protocol}", flush=True)
+            if isinstance(backend, Kde):
+                backend.check_remote_inventory(url)
         except Exception:
             traceback.print_exc()
             failures.append(protocol)

@@ -325,6 +325,14 @@ class PlatformServices:
             raise OSError('Inventaire KIO indisponible')
         yield from inventory.batches(tool, location, cancelled, changed)
 
+    def recursive_inventory_batches(self, location, cancelled, show_hidden=True):
+        from .inventory import inventory
+        tool = self.tool_path('mirivue-kio-list')
+        if not tool or QUrl(str(location)).scheme() not in ('smb', 'sftp'):
+            raise OSError('Inventaire KIO récursif indisponible')
+        yield from inventory.batches(tool, location, cancelled, recursive=True,
+                                     show_hidden=show_hidden)
+
     def list_kio_location(self, location: str, cancelled=None) -> list[dict] | None:
         cancelled = cancelled or (lambda: False)
         try:

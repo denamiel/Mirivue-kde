@@ -8,10 +8,11 @@ import sys
 import ctypes
 import ctypes.util
 from urllib.parse import unquote
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPoint, QSortFilterProxyModel, Qt, QThread, Signal, QUrl, QSettings, QTimer, QDir, QFile, QItemSelectionModel, QProcess, QFileSystemWatcher, QEvent, QSize, QStorageInfo, QMimeDatabase, QLockFile, QStandardPaths
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPoint, QSortFilterProxyModel, Qt, QThread, Signal, QUrl, QSettings, QTimer, QFile, QItemSelectionModel, QProcess, QFileSystemWatcher, QEvent, QSize, QStorageInfo, QMimeDatabase, QLockFile, QStandardPaths
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon, QShortcut, QKeySequence, QColor, QFont, QAction, QPixmap, QPalette, QActionGroup
-from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit, QLabel, QCheckBox, QTableView, QFormLayout, QFileDialog, QMessageBox, QMenu, QProgressBar, QProgressDialog, QAbstractItemView, QTreeView, QFileSystemModel, QSplitter, QStyle, QDialog, QDialogButtonBox, QTableWidget, QTableWidgetItem, QComboBox, QSpinBox, QStackedWidget, QTreeWidget, QTreeWidgetItem, QListView, QScrollArea, QInputDialog, QSystemTrayIcon, QButtonGroup, QFrame, QSizePolicy, QToolButton, QToolBar, QTabWidget, QTabBar, QDockWidget
+from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit, QLabel, QCheckBox, QTableView, QFormLayout, QFileDialog, QMessageBox, QMenu, QProgressBar, QProgressDialog, QAbstractItemView, QSplitter, QStyle, QDialog, QDialogButtonBox, QTableWidget, QTableWidgetItem, QComboBox, QSpinBox, QStackedWidget, QTreeWidget, QTreeWidgetItem, QListView, QScrollArea, QInputDialog, QSystemTrayIcon, QButtonGroup, QFrame, QSizePolicy, QToolButton, QToolBar, QTabWidget, QTabBar, QDockWidget
 from types import SimpleNamespace
+from shiboken6 import isValid
 from .platform_services import services
 from .window_geometry import initial_window_size, restore_window_geometry, geometry_to_save
 from .natural_sort import natural_name_key, cached_natural_name_key, string_compare
@@ -453,7 +454,7 @@ class KioScanner(QThread):
                 url = self.location.rstrip(tr('/')) + tr('/') + quote(name)
             rows.append(remote_entry(url, name, bool(item.get(tr('directory'))), item.get(tr('size'), 0), item.get(tr('modified'), 0), item.get(tr('mime'), ''),
                 accessed=item.get('accessed', 0), original_path=item.get('originalPath', ''),
-                deleted=item.get('deleted', ''), local_path=item.get('localPath', ''), hidden=kio_is_hidden(item), real_name=item.get('realName', '')))
+                deleted=item.get('deleted', ''), local_path=item.get('localPath', ''), hidden=kio_is_hidden(item), real_name=item.get('realName', ''), remote_link=bool(item.get('link'))))
         if not self.isInterruptionRequested():
             self.listed.emit(rows)
 
@@ -1248,12 +1249,14 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         self.visible_timer = QTimer(self)
         self.visible_timer.setSingleShot(True)
         self.visible_timer.setInterval(350)
-        self.visible_timer.timeout.connect(self.sync_visible_directories)
-        self.visible_watcher.directoryChanged.connect(lambda *_: self.visible_timer.start())
+        self.visible_timer.timeout.connect(lambda: self.sync_visible_directories(only_dirty=True))
+        self.visible_watcher.directoryChanged.connect(self.queue_visible_folder_refresh)
+        self.visible_watcher.fileChanged.connect(self.visible_hidden_policy_changed)
         self.inventory_timer = QTimer(self)
         self.inventory_timer.timeout.connect(self.check_inventory_changes)
         self.inventory_timer.start(400)
         self._visible_snapshots = {}
+        self._visible_delta_paths = {}
         self._visible_workers = []
         self.table.setSortingEnabled(True)
         self.table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
@@ -1334,18 +1337,9 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
             header.moveSection(header.visualIndex(0), 0)
         header.setFirstSectionMovable(False)
         self.table.setColumnWidth(15, 150)
-        self.filesystem = QFileSystemModel(self)
-        self.filesystem.setReadOnly(True)
-        self.filesystem.setFilter(QDir.Filter.AllDirs | QDir.Filter.NoDotAndDotDot | QDir.Filter.Hidden)
-        self.filesystem.setRootPath(tr('/'))
-        self.browser = QTreeView()
-        self.browser.setModel(self.filesystem)
-        self.browser.setHeaderHidden(True)
-        for column in range(1, self.filesystem.columnCount()):
-            self.browser.hideColumn(column)
-        self.browser.setMinimumWidth(180)
-        self.browser.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.browser.clicked.connect(lambda index: self.navigate(self.filesystem.filePath(index)))
+        from .folder_tree import FolderTree
+        self.folder_tree = FolderTree(self, self.navigate)
+        self.browser = self.folder_tree.widget
         splitter = QSplitter()
         splitter.setObjectName(tr('mirivueMainSplitter'))
         sidebar = QWidget()
@@ -1680,7 +1674,7 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         self.disk_timer.timeout.connect(self.update_disk_space)
         self.disk_timer.start(15000)
         self.menu_visibility = MenuVisibility(self, self.navigation_bar, navigation, view_menu)
-        QTimer.singleShot(0, self.refresh_symbolic_icons)
+        QTimer.singleShot(0, self, self.refresh_symbolic_icons)
         QApplication.instance().paletteChanged.connect(self.refresh_symbolic_icons)
         self.tray = QSystemTrayIcon(self.windowIcon(), self)
         self.tray.setToolTip(tr('Mirivue — Your Media, Clearly Organised'))
@@ -1854,6 +1848,8 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
 
     def refresh_symbolic_icons(self, *args):
         tr('Use the active platform icon theme, including for native KIO widgets.')
+        if not isValid(self) or getattr(self, 'closing', False):
+            return
         panes = ([p for tab in self._tabs for p in tab.panes] if hasattr(self, '_tabs')
                  else getattr(self, 'panes', ()))
         for pane in panes:
@@ -2411,6 +2407,8 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
             self._sidebar_width_save_timer.stop()
             self.save_sidebar_width()
         self.browser.setVisible(visible)
+        if visible:
+            self.sync_folder_tree()
         self.sidebar.setVisible(visible or self.places_panel.isVisible())
         if self.sidebar.isVisible() and not self._sidebar_width_restored:
             QTimer.singleShot(0, self.restore_sidebar_width)
@@ -3404,10 +3402,7 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
             self.update_pane_path_bar(self.bound_pane)
         self.update_disk_space()
         self.settings.setValue('folder', saved_location(folder))
-        if not remote_mount:
-            index = self.filesystem.index(folder)
-            self.browser.setCurrentIndex(index)
-            self.browser.scrollTo(index)
+        self.sync_folder_tree()
         self.update_navigation()
         self.remember_pane_folder(folder)
         if hasattr(self, tr('media_profiles')):
@@ -4415,6 +4410,7 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
             QTimer.singleShot(0, self.pane_callback(self.start_folder_sizes))
         if isinstance(self.worker, KioScanner) and not cancelled:
             self.apply_external_selection(self.bound_pane)
+            QTimer.singleShot(0, self.pane_callback(self.start_folder_sizes))
         if self.closing:
             self.close()
         elif self.pending_navigation is not None:
@@ -4441,7 +4437,9 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
     def start_folder_sizes(self):
         if self.closing or self.scanning:
             return
-        folders = [row.path for row in self.model.rows if row.is_dir and isinstance(row.path, Path)]
+        folders = [row.path for row in self.model.rows if row.is_dir and (
+            isinstance(row.path, Path) or (QUrl(str(row.path)).scheme() in ('smb', 'sftp')
+                                           and not row.remote_link))]
         if not folders:
             return
         if self.folder_size_worker:
@@ -5386,86 +5384,11 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
             self.update_renamed_rows(renamed)
             self.show_activity_message(trf('\x1f0\x1f nom(s) mis à jour après renommage externe.', len(renamed)), 6000)
 
-    def visible_folder_snapshot(self, folder):
-        return getattr(self, '_directory_inventory', {}).get(Path(folder))
-
-    def sync_visible_directories(self):
-        if self.closing:
-            return
-        if getattr(self, '_directory_snapshot_worker', None) is not None:
-            self._directory_snapshot_pending = True
-            return
-        if any(p.scanning for p in self.panes) or self.move_worker is not None or getattr(self, '_metadata_worker', None):
-            self.visible_timer.start()
-            return
-        from .directory_listing import DirectorySnapshotWorker
-        worker = DirectorySnapshotWorker(self._visible_snapshots)
-        self._directory_snapshot_worker = worker
-        def finished():
-            self._directory_snapshot_worker = None
-            if not self.closing:
-                self._directory_inventory = worker.snapshots
-                self.reconcile_visible_directories()
-                if getattr(self, '_directory_snapshot_pending', False):
-                    self._directory_snapshot_pending = False
-                    self.visible_timer.start()
-            worker.deleteLater()
-        worker.finished.connect(finished)
-        self.start_runtime_worker(worker, tr('Actualisation des dossiers'))
-
-    def reconcile_visible_directories(self):
-        if self.closing:
-            return
-        if any((p.scanning for p in getattr(self, tr('panes'), []))) or self.move_worker is not None or getattr(self, tr('_metadata_worker'), None):
-            self.visible_timer.start()
-            return
-        changed = set()
-        removed = set()
-        for folder, old in list(self._visible_snapshots.items()):
-            current = self.visible_folder_snapshot(folder)
-            if current is None:
-                continue
-            self._visible_snapshots[folder] = current
-            marker = folder / '.hidden'
-            if old is not None and old.get(marker) != current.get(marker):
-                # Re-evaluate membership incrementally, preserving selection,
-                # scroll position and header widths rather than reloading.
-                changed.update(path for path in current if path != marker)
-            # A newly displayed file may be moved again before the directory
-            # watcher has recorded its arrival. Also reconcile known rows,
-            # otherwise neither snapshot contains that now-missing source.
-            current_names = {path.name for path in current}
-            for pane in self.panes:
-                if not self.watched_local_folder(pane) or Path(pane.folder).resolve() != folder:
-                    continue
-                removed.update(row.path for row in pane.model.inventory_rows()
-                               if row.path.parent == Path(pane.folder)
-                               and row.path.name not in current_names
-                               and not row.path.exists() and not row.path.is_symlink())
-            if old is None:
-                known = {row.path: row for pane in self.panes if self.watched_local_folder(pane) and Path(pane.folder).resolve() == folder for row in pane.model.inventory_rows()}
-                changed.update(path for path, value in current.items()
-                               if path not in known or not known[path].file_signature
-                               or known[path].file_signature[2:] != (value[2], value[1])
-                               or known[path].is_hidden != value[3])
-                continue
-            changed.update((path for path, value in current.items() if old.get(path) != value))
-            removed.update((path for path in old if path not in current))
-        if removed:
-            for pane in self.panes:
-                if not pane.folder:
-                    continue
-                direct = {path for path in removed if path.parent == Path(pane.folder)}
-                if direct:
-                    pane.model.remove_paths(direct)
-            self.update_summary()
-        if not changed:
-            return
-        self.inspect_visible_entries(changed, read_metadata=False)
-
     def inspect_visible_entries(self, paths, finished_callback=None, show_progress=False, read_metadata=True):
         tr('Read only direct children that changed; metadata probes are explicit except after deliberate file operations.')
-        changed = {Path(path) for path in paths if Path(path).exists()}
+        if self.closing:
+            return
+        changed = {Path(path) for path in paths if Path(path).exists() or Path(path).is_symlink()}
         if not changed:
             return
         worker = ChangedEntriesWorker(changed, read_metadata=read_metadata)
@@ -5481,16 +5404,19 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         def finished():
             if worker in self._visible_workers:
                 self._visible_workers.remove(worker)
-            worker.deleteLater()
+            if isValid(worker):
+                worker.deleteLater()
+            if not isValid(self) or self.closing:
+                return
             if show_progress:
                 self.bar.hide()
-            if finished_callback is not None and not self.closing:
+            if finished_callback is not None:
                 finished_callback()
             # The watcher can deliver its result after a transfer has already
             # inserted a row and painted its preview. Coalesce all changed
             # entries before starting another KDE preview job.
             if not self._visible_workers and not self.closing:
-                QTimer.singleShot(0, self.refresh_changed_previews)
+                QTimer.singleShot(0, self, self.refresh_changed_previews)
         worker.finished.connect(finished)
         self.start_runtime_worker(worker, tr('Actualisation des métadonnées'))
 
@@ -5509,6 +5435,8 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
 
     def apply_visible_entry(self, row):
         tr('Replace only the rows whose filesystem signature changed.')
+        if not isValid(self) or self.closing:
+            return
         row.is_hidden = local_is_hidden(row.path)
         matches = [pane for pane in self.panes if pane.folder and row.path.parent == Path(pane.folder)]
         if not matches:
@@ -5559,7 +5487,7 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
 
     def refresh_changed_previews(self):
         """Regenerate previews lost while a directory notification replaced rows."""
-        if self.closing or self._visible_workers:
+        if not isValid(self) or self.closing or self._visible_workers:
             return
         waiting = False
         for pane in self.panes:
@@ -5572,18 +5500,20 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
             if pane.model.show_thumbnails:
                 self.run_in_pane(pane, self.start_thumbnails)
         if waiting:
-            QTimer.singleShot(150, self.refresh_changed_previews)
+            QTimer.singleShot(150, self, self.refresh_changed_previews)
 
     def changeEvent(self, event):
         super().changeEvent(event)
+        if getattr(self, 'closing', False):
+            return
         if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange):
             if hasattr(self, tr('panes')):
-                QTimer.singleShot(0, self.update_pane_emphasis)
+                QTimer.singleShot(0, self, self.update_pane_emphasis)
         elif event.type() == QEvent.Type.ActivationChange:
             # Plasma darkens both Dolphin's titlebar and its application
             # chrome when the window becomes inactive.
             if hasattr(self, tr('refresh_symbolic_icons')):
-                QTimer.singleShot(0, self.refresh_symbolic_icons)
+                QTimer.singleShot(0, self, self.refresh_symbolic_icons)
             if self.isActiveWindow() and hasattr(self, tr('external_timer')):
                 if self.external_watcher.directories():
                     self.external_timer.start()
