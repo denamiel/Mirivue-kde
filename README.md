@@ -1,7 +1,7 @@
 # Mirivue KDE
 
 Gestionnaire de fichiers multimédia à deux panneaux pour KDE Plasma.
-Version stable distribuée : **1.2.0**. Cette branche prépare **1.3.0-rc.1** pour le dépôt testing séparé Fedora 45, uniquement après qualification. Ne pas publier cette préversion dans le circuit stable. Voir [le chantier et ses critères](docs/CHANTIER-1.3.0.md).
+Version stable distribuée : **1.2.0**. Cette branche prépare **1.3.0-rc.2** pour le dépôt testing séparé Fedora 45, uniquement après qualification. Ne pas publier cette préversion dans le circuit stable. Voir [le chantier et ses critères](docs/CHANTIER-1.3.0.md).
 
 En vue scindée, Ctrl+H change la visibilité des fichiers cachés dans le panneau actif. Les autres panneaux conservent leur choix pendant la navigation. Les styles propres à un dossier restent prioritaires lorsqu’ils sont activés. Les nouveaux panneaux utilisent la dernière préférence commune, sous réserve du masquage au démarrage.
 

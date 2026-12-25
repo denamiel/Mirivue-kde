@@ -6,7 +6,7 @@ import json
 
 import shiboken6
 from PySide6.QtCore import QTimer, QUrl
-from PySide6.QtWidgets import QWidget, QToolBar, QMenu
+from PySide6.QtWidgets import QWidget, QToolBar, QMenu, QListView
 
 from .platform_services import services
 from .i18n import tr
@@ -183,7 +183,7 @@ class NativePlacesView:
             tr('Ouvrir en vue scindée').encode('utf-8'))
         if not self.pointer:
             raise RuntimeError('KFilePlacesView could not be created')
-        self.widget = shiboken6.wrapInstance(self.pointer, QWidget)
+        self.widget = shiboken6.wrapInstance(self.pointer, QListView)
 
     def location_identity(self, location):
         raw = self.library.mirivue_places_location_identity(self.pointer, str(location or '').encode('utf-8'))

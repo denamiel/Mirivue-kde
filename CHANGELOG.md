@@ -1,3 +1,7 @@
+# 1.3.0-rc.2 — 26 décembre 2026
+
+- Corriger « Vider la corbeille » au clic droit du panneau Emplacements, même si la corbeille n’a pas été ouverte. Vérifier son contenu par KIO de manière asynchrone, sans modifier la navigation ni la confirmation avant suppression.
+
 # 1.3.0-rc.1 — 24 décembre 2026
 
 Préversion de qualification, distincte du circuit stable.
