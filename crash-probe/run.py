@@ -106,3 +106,42 @@ def fixture(mode, i):
 for mode in ('move', 'copy-overwrite', 'move-overwrite'):
     captured = sum(fixture(mode, i) for i in range(3))
     print(f'{mode}: {captured}/3 real captures', flush=True)
+
+# A second relevant failure is a replacement on a volume that runs out of
+# capacity. Only exhaust the bounded, private /dev/shm of this CI container.
+def disk_full(mode):
+    with tempfile.TemporaryDirectory(prefix='mirivue-full-src-') as src_root, tempfile.TemporaryDirectory(prefix='mirivue-full-dst-', dir='/dev/shm') as dst_root:
+        src = Path(src_root) / 'source.bin'
+        dst = Path(dst_root) / 'destination.bin'
+        filler = Path(dst_root) / 'filler'
+        assert src.parent.stat().st_dev != dst.parent.stat().st_dev
+        with src.open('wb') as f:
+            for _ in range(32):
+                f.write(block)
+        original = b'old-content-' * 699050
+        dst.write_bytes(original)
+        stats = os.statvfs(dst.parent)
+        total = stats.f_blocks * stats.f_frsize
+        assert total <= 128 * 1024 * 1024, 'only a small private test tmpfs'
+        free = stats.f_bavail * stats.f_frsize
+        with filler.open('wb') as f:
+            os.posix_fallocate(f.fileno(), 0, free - 3 * 1024 * 1024)
+        env = dict(os.environ, QT_QPA_PLATFORM='offscreen')
+        proc = subprocess.Popen(['dbus-run-session', '--', probe, mode, str(src), str(dst)],
+                                start_new_session=True, env=env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        try:
+            _, err = proc.communicate(timeout=20)
+        except subprocess.TimeoutExpired:
+            group_kill(proc.pid, signal.SIGKILL)
+            _, err = proc.communicate(timeout=10)
+        finally:
+            group_kill(proc.pid, signal.SIGKILL)
+        print(json.dumps({'mode': f'{mode}-diskfull', 'capacity': total, 'process_return': proc.returncode,
+                          'source': content(src), 'destination': content(dst), 'part': content(Path(str(dst) + '.part')),
+                          'expected': hashlib.sha256(block * 32).hexdigest(),
+                          'old': hashlib.sha256(original).hexdigest(),
+                          'stderr': err.decode(errors='replace')[-1000:]}), flush=True)
+
+disk_full('copy-overwrite')
+disk_full('move-overwrite')
