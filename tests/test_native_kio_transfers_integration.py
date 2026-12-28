@@ -60,6 +60,20 @@ class TestNativeKioTransfers(unittest.TestCase):
         self.assertFalse(services._kio_redo_available)
         self.assertEqual(late.read_text(), 'external change')
 
+    def test_native_copy_redo_collision_preserves_external_file(self):
+        source = self.source / '.hidden'
+        target = self.target / source.name
+        ok, error = self.request('copy', source, self.target)
+        self.assertTrue(ok, error)
+        ok, error = services._kio_service_request('undo', timeout=10)
+        self.assertTrue(ok, error)
+        self.assertFalse(target.exists())
+        target.write_bytes(b'external data must survive')
+        ok, error = services._kio_service_request('redo', timeout=10)
+        self.assertFalse(ok)
+        self.assertEqual(target.read_bytes(), b'external data must survive')
+        self.assertEqual(source.read_bytes(), b'hidden')
+
     def test_mkdir_success_then_failed_redo_preserves_external_directory(self):
         target = self.target / 'another'
         ok, error = services._kio_service_request('mkdir', destination=target.as_uri(), timeout=10)

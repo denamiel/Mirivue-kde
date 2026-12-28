@@ -5,6 +5,7 @@
 // Original: src/dolphinviewcontainer.cpp, KDE/system/dolphin.
 // Earlier original Mirivue portions remain available under their MIT grant.
 #include "location-url.h"
+#include "safe-transfer-ui.h"
 #include <QApplication>
 #include <QAction>
 #include <QDropEvent>
@@ -430,6 +431,7 @@ void *mirivue_places_create(void *parent, PlaceCallback activated, PlaceCallback
                          // conflicts, and the Plasma progress notification.
                          event->acceptProposedAction();
                          auto *job = KIO::drop(event, destination);
+                         mirivueProtectDropJob(job, dropWidget ? dropWidget : view);
                          KJobWidgets::setWindow(job, dropWidget ? dropWidget : view);
                          QObject::connect(job, &KJob::result, view,
                                           [dropped, errorReported](KJob *finished) {
@@ -492,6 +494,7 @@ void *mirivue_navigator_create(void *parent, void *places, const char *initial,
                          }
                          event->acceptProposedAction();
                          auto *job = KIO::drop(event, destination);
+                         mirivueProtectDropJob(job, navigator->dropWidget() ? navigator->dropWidget() : navigator);
                          KJobWidgets::setWindow(job, navigator->dropWidget() ? navigator->dropWidget() : navigator);
                          QObject::connect(job, &KJob::result, navigator,
                                           [dropCompleted, errorReported](KJob *finished) {
