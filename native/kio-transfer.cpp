@@ -3,6 +3,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QUrl>
+#include "safe-transfer-ui.h"
 #include <KIO/CopyJob>
 #include <KIO/MkdirJob>
 
@@ -80,6 +81,8 @@ int main(int argc, char **argv)
         job = KIO::move(sources, destination);
     else
         job = KIO::copy(sources, destination);
+    if (!trashing)
+        job->setUiDelegate(new MirivueSafeTransferDelegate);
     ProgressRelay relay;
     QObject::connect(job, SIGNAL(percentChanged(KJob*,ulong)), &relay, SLOT(progress(KJob*,ulong)));
     QObject::connect(job, &KJob::result, [&app, job](KJob *) {

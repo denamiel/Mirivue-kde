@@ -5,6 +5,7 @@
 // Original: src/dolphinviewcontainer.cpp, KDE/system/dolphin.
 // Earlier original Mirivue portions remain available under their MIT grant.
 #include "location-url.h"
+#include "safe-transfer-ui.h"
 #include <QApplication>
 #include <QAction>
 #include <QDropEvent>
@@ -25,6 +26,7 @@
 #include <QUrlQuery>
 #include <QFileInfo>
 #include <cstring>
+#include <memory>
 #include <KColorScheme>
 #include <KWindowSystem>
 #include <KStartupInfo>
@@ -56,6 +58,7 @@
 #include <KSharedConfig>
 #include <KIO/DropJob>
 #include <KIO/Global>
+#include <KIO/ListJob>
 #include <KIO/DeleteOrTrashJob>
 #include <KJobWidgets>
 #include "path-navigator.h"
@@ -322,17 +325,45 @@ void *mirivue_places_create(void *parent, PlaceCallback activated, PlaceCallback
                          if (url.scheme() != QLatin1String("trash") || !menu || menu->actions().isEmpty()) {
                              return;
                          }
-                         // KFilePlacesView reads trashrc/Status/Empty to disable
-                         // its action. A completed KIO job can leave Mirivue's
-                         // listing older than this status. Keep the native
-                         // action's icon and label, and own the job result so
-                         // the view reloads only after successful completion.
+                         // KFilePlacesView uses trashrc/Status/Empty. That cached status
+                         // can be wrong before any pane has visited trash:/, or
+                         // after another application changes it. Preserve the
+                         // native action's label, icon and confirmation, but
+                         // ask KIO for the real contents on every popup.
                          QAction *original = menu->actions().first();
                          auto *empty = new QAction(original->icon(), original->text(), menu);
                          empty->setEnabled(original->isEnabled()
                                            || (trashHasItems && trashHasItems()));
                          menu->insertAction(original, empty);
                          menu->removeAction(original);
+
+                         // No synchronous job (or navigation) in the GUI thread.
+                         // The native state and already visible rows are only
+                         // hints until the independent KIO listing replies.
+                         auto *listing = KIO::listDir(QUrl(QStringLiteral("trash:/")),
+                             KIO::HideProgressInfo, KIO::ListJob::ListFlag::IncludeHidden);
+                         auto hasItems = std::make_shared<bool>(false);
+                         QObject::connect(listing, &KIO::ListJob::entries, empty,
+                             [empty, hasItems](KIO::Job *, const KIO::UDSEntryList &entries) {
+                                 for (const auto &entry : entries) {
+                                     const auto name = entry.stringValue(KIO::UDSEntry::UDS_NAME);
+                                     if (!name.isEmpty() && name != "." && name != "..") {
+                                         *hasItems = true;
+                                         empty->setEnabled(true);
+                                         break;
+                                     }
+                                 }
+                             });
+                         QObject::connect(listing, &KJob::result, empty,
+                             [empty, hasItems](KJob *finished) {
+                                 if (!finished->error()) {
+                                     empty->setEnabled(*hasItems);
+                                 }
+                             });
+                         // A popup can close while KIO is still working. Discard
+                         // the request; callbacks are scoped to the menu action.
+                         QObject::connect(menu, &QMenu::aboutToHide, listing,
+                             [listing] { listing->kill(KJob::Quietly); });
                          QObject::connect(empty, &QAction::triggered, view,
                                           [view, trashEmptied, errorReported] {
                              using Ask = KIO::AskUserActionInterface;
@@ -400,6 +431,7 @@ void *mirivue_places_create(void *parent, PlaceCallback activated, PlaceCallback
                          // conflicts, and the Plasma progress notification.
                          event->acceptProposedAction();
                          auto *job = KIO::drop(event, destination);
+                         mirivueProtectDropJob(job, dropWidget ? dropWidget : view);
                          KJobWidgets::setWindow(job, dropWidget ? dropWidget : view);
                          QObject::connect(job, &KJob::result, view,
                                           [dropped, errorReported](KJob *finished) {
@@ -462,6 +494,7 @@ void *mirivue_navigator_create(void *parent, void *places, const char *initial,
                          }
                          event->acceptProposedAction();
                          auto *job = KIO::drop(event, destination);
+                         mirivueProtectDropJob(job, navigator->dropWidget() ? navigator->dropWidget() : navigator);
                          KJobWidgets::setWindow(job, navigator->dropWidget() ? navigator->dropWidget() : navigator);
                          QObject::connect(job, &KJob::result, navigator,
                                           [dropCompleted, errorReported](KJob *finished) {
