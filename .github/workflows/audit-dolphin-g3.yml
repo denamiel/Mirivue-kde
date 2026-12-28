@@ -1,0 +1,26 @@
+name: Audit Dolphin - remplacement en saturation réelle
+on:
+  push:
+    branches: [codex/audit-claude-dolphin-g3-probe]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    container: fedora:45
+    timeout-minutes: 12
+    steps:
+      - run: dnf -y install git dolphin xorg-x11-server-Xvfb xorg-x11-xauth xdotool dbus-daemon python3 shadow-utils
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Tester Dolphin natif dans un bureau X11 et des volumes jetables
+        run: |
+          rpm -q dolphin kf6-kio
+          useradd --create-home --shell /bin/bash dolphin-probe
+          install -m644 crash-probe/dolphin-test.py /tmp/dolphin-test.py
+          runuser -u dolphin-probe -- xvfb-run -a bash -euo pipefail -c '
+            export XDG_RUNTIME_DIR=$(mktemp -d)
+            chmod 700 "$XDG_RUNTIME_DIR"
+            python3 /tmp/dolphin-test.py
+          '
