@@ -1,0 +1,26 @@
+name: Reproduction indépendante - source modifiée pendant déplacement
+on:
+  push:
+    branches: [codex/audit-claude-kde-active-source-repro]
+permissions:
+  contents: read
+jobs:
+  reproduction:
+    runs-on: ubuntu-latest
+    container: fedora:45
+    timeout-minutes: 12
+    steps:
+      - run: dnf -y install git gcc-c++ cmake ninja-build qt6-qtbase-devel kf6-kio-devel kf6-kjobwidgets-devel dbus-daemon python3
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compiler la sonde KIO existante
+        run: |
+          rpm -q kf6-kio
+          cmake -S tests/audit_kio -B /tmp/active-source -G Ninja
+          cmake --build /tmp/active-source --target safe-conflict --parallel 2
+      - name: Modifier un fichier fictif au milieu d'un déplacement
+        run: |
+          export XDG_RUNTIME_DIR=$(mktemp -d)
+          chmod 700 "$XDG_RUNTIME_DIR"
+          python3 tests/audit_kio/active-source-repro.py /tmp/active-source/safe-conflict
