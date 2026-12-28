@@ -17,6 +17,8 @@
 #include <QMimeDatabase>
 #include <QPointer>
 #include <QThread>
+#include <QTimer>
+#include <QDir>
 #include <QUuid>
 #include <QUrl>
 #include <QWidget>
@@ -302,7 +304,7 @@ private:
 
     void writeStage()
     {
-        const QUrl url = QUrl::fromLocalFile(directoryPath + "/" + stageName + "/payload");
+        const QUrl url = QUrl::fromLocalFile(QDir(directoryPath).filePath(stageName + "/payload"));
         auto *job = KIO::storedPut(content, url, 0600, KIO::DefaultFlags);
         content.clear();
         activeJob = job;
@@ -322,7 +324,7 @@ private:
 
     QUrl finalUrl() const
     {
-        return QUrl::fromLocalFile(directoryPath + "/" + leafName);
+        return QUrl::fromLocalFile(QDir(directoryPath).filePath(leafName));
     }
 
     void publish()
