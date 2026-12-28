@@ -1,0 +1,29 @@
+name: Reproduction indépendante - conflit ignoré
+on:
+  push:
+    branches: [codex/audit-claude-kde-skip-repro]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reproduction:
+    runs-on: ubuntu-latest
+    container: fedora:45
+    timeout-minutes: 12
+    steps:
+      - run: dnf -y install git gcc-c++ cmake ninja-build qt6-qtbase-devel kf6-kio-devel kf6-kjobwidgets-devel dbus-daemon
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compiler la sonde (KIO natif exact)
+        run: |
+          rpm -q kf6-kio
+          cmake -S tests/audit_skip_repro -B /tmp/skip-repro -G Ninja
+          cmake --build /tmp/skip-repro --parallel 2
+      - name: Vérifier copie multiple et dossier ignoré
+        run: |
+          export QT_QPA_PLATFORM=offscreen LANG=C.UTF-8 LANGUAGE=en
+          export XDG_RUNTIME_DIR=$(mktemp -d)
+          chmod 700 "$XDG_RUNTIME_DIR"
+          dbus-run-session -- /tmp/skip-repro/skip-repro file
+          dbus-run-session -- /tmp/skip-repro/skip-repro directory

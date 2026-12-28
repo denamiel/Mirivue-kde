@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.21)
+project(MirivueSkipRepro LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+find_package(Qt6 REQUIRED COMPONENTS Core Widgets)
+find_package(KF6KIO REQUIRED)
+add_executable(skip-repro skip-repro.cpp)
+target_include_directories(skip-repro PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../native")
+target_link_libraries(skip-repro PRIVATE Qt6::Widgets KF6::KIOWidgets)
