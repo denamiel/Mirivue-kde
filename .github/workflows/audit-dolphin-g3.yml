@@ -10,7 +10,7 @@ jobs:
     container: fedora:45
     timeout-minutes: 12
     steps:
-      - run: dnf -y install git dolphin xorg-x11-server-Xvfb xorg-x11-xauth xdotool dbus-daemon python3 shadow-utils
+      - run: dnf -y install git dolphin kf6-kio xorg-x11-server-Xvfb xorg-x11-xauth xdotool dbus-daemon python3 shadow-utils
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
