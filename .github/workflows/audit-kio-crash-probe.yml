@@ -1,0 +1,26 @@
+name: Audit KIO - interruption réelle
+on:
+  push:
+    branches: [codex/audit-claude-kde-crash-probe]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    container: fedora:45
+    timeout-minutes: 12
+    steps:
+      - run: dnf -y install git gcc-c++ cmake ninja-build qt6-qtbase-devel kf6-kio-devel python3 dbus-daemon
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compiler l'API KIO réellement installée
+        run: |
+          rpm -q kf6-kio
+          cmake -S crash-probe -B /tmp/probe-build -G Ninja
+          cmake --build /tmp/probe-build --parallel 2
+      - name: Éprouver le moteur local sur deux volumes
+        run: |
+          export XDG_RUNTIME_DIR=$(mktemp -d)
+          chmod 700 "$XDG_RUNTIME_DIR"
+          python3 crash-probe/run.py /tmp/probe-build/kio-crash-probe /tmp/probe-build/mirivue-kio-service
