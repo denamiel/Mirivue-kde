@@ -96,3 +96,33 @@ with tempfile.TemporaryDirectory(prefix='mirivue-guard-tree-src-') as src_root, 
     assert (dst / 'same.txt').read_text() == 'old content'
     assert (Path(dst_root) / 'tree-new' / 'same.txt').read_text() == 'new content'
     print('SAFE_G3_DIRECTORY_KEEP_BOTH_OK', flush=True)
+
+# Ordinary native transfers and normal keep-both must succeed, not merely
+# preserve old bytes on failure. The protected dialogue is exercised for
+# both copy and move, in each case on distinct local filesystems.
+for mode in ('copy-keep-both', 'move-keep-both'):
+    for conflict in (False, True):
+        with tempfile.TemporaryDirectory(prefix='mirivue-normal-src-') as src_root, tempfile.TemporaryDirectory(prefix='mirivue-normal-dst-', dir='/dev/shm') as dst_root:
+            source = Path(src_root) / 'source.bin'
+            target = Path(dst_root) / 'destination.bin'
+            renamed = Path(dst_root) / 'keep-both.bin'
+            source.write_bytes(block * 4)
+            expected = digest(source)
+            if conflict:
+                target.write_bytes(attempt)
+            result = subprocess.run(['dbus-run-session', '--', probe, mode, str(source), str(target), renamed.name],
+                                    env=env, capture_output=True, text=True, timeout=15)
+            print(result.stdout, result.stderr, flush=True)
+            assert result.returncode == 0
+            assert digest(renamed if conflict else target) == expected
+            if conflict:
+                assert digest(target) == oldsha
+                assert 'NATIVE_SAFE_CONFLICT_TITLE' in result.stdout
+            else:
+                assert 'NATIVE_SAFE_CONFLICT_TITLE' not in result.stdout
+                assert not renamed.exists()
+            if mode.startswith('move'):
+                assert not source.exists()
+            else:
+                assert digest(source) == expected
+            print('SAFE_G3_NORMAL_SUCCESS', mode, 'conflict' if conflict else 'no-conflict', flush=True)
