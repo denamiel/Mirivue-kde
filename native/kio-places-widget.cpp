@@ -492,6 +492,15 @@ void *mirivue_navigator_create(void *parent, void *places, const char *initial,
                          if (!event || !destination.isValid()) {
                              return;
                          }
+                         if (!event->mimeData()->hasUrls()) {
+                             // KIO's raw-data drop shares the unconditional
+                             // overwrite flag in native PasteJob. Use the
+                             // safe in-process clipboard action instead.
+                             event->ignore();
+                             if (errorReported)
+                                 errorReported("Pour déposer un contenu brut, utilise Coller dans le dossier (publication protégée).");
+                             return;
+                         }
                          event->acceptProposedAction();
                          auto *job = KIO::drop(event, destination);
                          mirivueProtectDropJob(job, navigator->dropWidget() ? navigator->dropWidget() : navigator);
