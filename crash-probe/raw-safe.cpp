@@ -73,6 +73,7 @@ int main(int argc, char **argv)
     QTimer dialogs;
     bool choseName = false;
     bool answered = false;
+    int phase = 0;
     QObject::connect(&dialogs, &QTimer::timeout, &app, [&] {
         for (auto *widget : QApplication::topLevelWidgets()) {
             if (!widget->isVisible()) continue;
@@ -107,6 +108,31 @@ int main(int argc, char **argv)
             if (mode.startsWith("race") && !injected) { app.exit(6); return; }
             const bool success = status.value("ok").toBool();
             const bool undo = status.value("undo").toBool();
+            if (mode == "text-history") {
+                if (!success) { app.exit(9); return; }
+                if (phase == 0) {
+                    if (!undo || !QFile::exists(intended)) { app.exit(10); return; }
+                    phase = 1;
+                    operation = mirivue_clipboard_start(&window, "", 1);
+                    if (!operation) app.exit(11);
+                    return;
+                }
+                if (phase == 1) {
+                    if (QFile::exists(intended) || !status.value("redo").toBool()) {
+                        app.exit(12);
+                        return;
+                    }
+                    phase = 2;
+                    operation = mirivue_clipboard_start(&window, "", 2);
+                    if (!operation) app.exit(13);
+                    return;
+                }
+                if (!undo || !QFile::exists(intended)) { app.exit(14); return; }
+                fprintf(stdout, "SAFE_RAW_NATIVE_PUT_UNDO_REDO_OK\n");
+                fflush(stdout);
+                app.exit(0);
+                return;
+            }
             app.exit(mode == "race-cancel" ? (success || undo ? 7 : 0) : (success && undo ? 0 : 7));
         }
     });
