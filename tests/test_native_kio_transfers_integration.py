@@ -159,6 +159,25 @@ class TestNativeKioTransfers(unittest.TestCase):
             survivor = late if late.exists() else arrived / late.name
             self.assertEqual(survivor.read_text(), 'late data must survive')
 
+    def test_native_worker_confirmed_cross_volume_move_clears_receipt(self):
+        from unittest.mock import patch
+        from mirivue.movement import KioTransferWorker
+        from mirivue.transfer_recovery import TransferRecoveryJournal
+        state = self.root / 'journal-state'
+        with tempfile.TemporaryDirectory(prefix='mirivue-kio-journal-', dir='/dev/shm') as folder:
+            other = Path(folder)
+            self.assertNotEqual(other.stat().st_dev, self.source.stat().st_dev)
+            with patch('mirivue.transfer_recovery.state_directory', return_value=state):
+                worker = KioTransferWorker([self.source.as_uri()], other.as_uri(), move=True)
+                results = []
+                worker.completed.connect(lambda ok, error: results.append((ok, error)))
+                worker.run()
+                self.assertEqual(results, [(True, '')])
+                self.assertIsNone(worker.recovery_id)
+                self.assertEqual(TransferRecoveryJournal().recover(), [])
+            self.assertFalse(self.source.exists())
+            self.assertEqual(manifest(other / 'source'), self.expected)
+
     def test_cross_filesystem_round_trip(self):
         shared = Path('/dev/shm')
         self.assertTrue(shared.is_dir())
