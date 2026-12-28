@@ -81,6 +81,25 @@ class TestNativeFileManagement(unittest.TestCase):
                 self.assertEqual(opened, [parent_location(uri)])
                 menu.deleteLater()
 
+    def test_startup_recovery_warning_is_visible_in_real_window(self):
+        from mirivue.transfer_recovery import TransferRecoveryJournal
+        source = self.folders[0] / 'note.txt'
+        destination = self.folders[1]
+        state = self.root / 'test-recovery-state'
+        with patch('mirivue.transfer_recovery.state_directory', return_value=state):
+            journal = TransferRecoveryJournal()
+            receipt = journal.begin('move', [source.as_uri()], destination.as_uri())
+            journal.needs_review(receipt)
+            with patch('mirivue.background_transfers.QMessageBox.warning') as warn:
+                self.assertTrue(self.window.restore_unconfirmed_transfers())
+            warn.assert_called_once()
+            self.assertEqual(self.window.transfer_history[-1]['state'], 'À vérifier')
+            self.assertEqual(self.window.transfer_history[-1]['recovery_id'], receipt['id'])
+            self.assertTrue(self.window.jobs_action.isEnabled())
+            self.assertEqual(self.window.clear_transfer_history(), 1)
+            self.assertEqual(journal.recover(), [])
+        self.assertEqual(source.read_text(), 'test')
+
     def test_repeated_folder_creation_releases_deleted_workers(self):
         from PySide6.QtCore import QCoreApplication, QEvent
         for name in ('Premier', 'Deuxième', 'Troisième'):

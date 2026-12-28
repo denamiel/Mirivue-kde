@@ -7,6 +7,14 @@ from mirivue.movement import KioTransferWorker
 from mirivue.platform_services import services
 
 class TestKioEngineContract(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        patched = patch('mirivue.transfer_recovery.state_directory', return_value=Path(temporary.name))
+        patched.start()
+        self.addCleanup(patched.stop)
+
+
     def test_backend_exception_emits_failure_once(self):
         worker = KioTransferWorker(['file:///source'], 'file:///destination')
         results = []
