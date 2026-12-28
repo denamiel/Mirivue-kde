@@ -145,3 +145,55 @@ def disk_full(mode):
 
 disk_full('copy-overwrite')
 disk_full('move-overwrite')
+
+def fills_after_copy_began(mode):
+    with tempfile.TemporaryDirectory(prefix='mirivue-midfull-src-') as src_root, tempfile.TemporaryDirectory(prefix='mirivue-midfull-dst-', dir='/dev/shm') as dst_root:
+        src = Path(src_root) / 'source.bin'
+        dst = Path(dst_root) / 'destination.bin'
+        part = Path(str(dst) + '.part')
+        filler = Path(dst_root) / 'filler'
+        assert src.parent.stat().st_dev != dst.parent.stat().st_dev
+        with src.open('wb') as f:
+            for _ in range(32):
+                f.write(block)
+        original = b'old-content-' * 699050
+        dst.write_bytes(original)
+        stats = os.statvfs(dst.parent)
+        total = stats.f_blocks * stats.f_frsize
+        assert total <= 128 * 1024 * 1024
+        env = dict(os.environ, QT_QPA_PLATFORM='offscreen')
+        proc = subprocess.Popen(['dbus-run-session', '--', probe, mode, str(src), str(dst)],
+                                start_new_session=True, env=env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        injected = False
+        deadline = time.monotonic() + 10
+        try:
+            while time.monotonic() < deadline and proc.poll() is None:
+                n = size_of(part)
+                if n is not None and 131072 <= n < 16 * 1024 * 1024:
+                    group_kill(proc.pid, signal.SIGSTOP)
+                    time.sleep(.025)
+                    stopped_size = size_of(part)
+                    if stopped_size is not None and stopped_size < 16 * 1024 * 1024:
+                        stats = os.statvfs(dst.parent)
+                        free = stats.f_bavail * stats.f_frsize
+                        with filler.open('wb') as f:
+                            os.posix_fallocate(f.fileno(), 0, free - 2 * 1024 * 1024)
+                        injected = True
+                    group_kill(proc.pid, signal.SIGCONT)
+                    break
+            _, err = proc.communicate(timeout=20)
+        except subprocess.TimeoutExpired:
+            group_kill(proc.pid, signal.SIGKILL)
+            _, err = proc.communicate(timeout=10)
+        finally:
+            group_kill(proc.pid, signal.SIGKILL)
+        print(json.dumps({'mode': f'{mode}-midcopy-diskfull', 'injected_after_copy_began': injected,
+                          'capacity': total, 'process_return': proc.returncode,
+                          'source': content(src), 'destination': content(dst), 'part': content(part),
+                          'expected': hashlib.sha256(block * 32).hexdigest(),
+                          'old': hashlib.sha256(original).hexdigest(),
+                          'stderr': err.decode(errors='replace')[-1000:]}), flush=True)
+
+fills_after_copy_began('copy-overwrite')
+fills_after_copy_began('move-overwrite')
