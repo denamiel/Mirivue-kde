@@ -2,6 +2,7 @@
 #include "safe-transfer-ui.h"
 #include <QApplication>
 #include <QAbstractButton>
+#include <QCheckBox>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -54,7 +55,20 @@ int main(int argc, char **argv) {
             for (auto *button : dialog->findChildren<QAbstractButton *>()) {
                 const QString text = button->text().remove('&').trimmed().toLower();
                 if (button->isVisible() && button->isEnabled()
-                    && (autoSkip ? (text == "skip all" || text == "tout ignorer") : (text == "skip" || text == "ignorer"))) {
+                    && (text == "skip" || text == "ignorer")) {
+                    if (autoSkip) {
+                        // KIO 6.33 uses an Apply to All checkbox plus Skip.
+                        bool applied = false;
+                        for (auto *check : dialog->findChildren<QCheckBox *>()) {
+                            const QString label = check->text().remove('&').trimmed().toLower();
+                            if (check->isVisible() && check->isEnabled() && label == "apply to all") {
+                                if (!check->isChecked()) check->click();
+                                applied = check->isChecked();
+                                break;
+                            }
+                        }
+                        if (!applied) { fprintf(stderr, "Apply to All unavailable\n"); app.exit(28); return; }
+                    }
                     clicked = true;
                     fprintf(stdout, "NATIVE_SKIP_CLICK %s\n", qPrintable(dialog->windowTitle()));
                     fflush(stdout);
