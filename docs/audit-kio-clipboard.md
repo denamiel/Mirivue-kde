@@ -63,7 +63,7 @@ disponible après réussite. Aucune préparation privée résiduelle en fin
 normale.
 [Preuve](https://github.com/denamiel/Mirivue-kde/actions/runs/52398680134/job/162081267395).
 
-Ces changements sont proposés séparément et restent provisoires jusqu'à
-qualification des tests graphiques et d'annulation/rétablissement et
-décision concernant la diffusion. Aucune bibliothèque système n'est
+Cette protection accompagne la mesure conservatoire de transfert.
+Elle est incluse dans les candidats stable et testing, soumis à la
+qualification native et à une contre-expertise avant diffusion. Aucune bibliothèque système n'est
 modifiée.

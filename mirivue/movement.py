@@ -69,11 +69,27 @@ class KioTransferWorker(QThread):
         self.operation = operation or (tr('move') if move else tr('copy'))
         self.cancelled = False
         self.partial_move = False
+        self.recovery_id = None
+        self.recovery_uncertain = False
 
     def cancel(self):
         self.cancelled = True
 
     def run(self):
+        from .transfer_recovery import TransferRecoveryJournal
+        journal = TransferRecoveryJournal()
+        if self.cancelled:
+            self.completed.emit(False, tr('Transfert annulé.'))
+            return
+        try:
+            receipt = journal.begin(self.operation, self.sources, self.destination)
+        except (OSError, ValueError, UnicodeError):
+            # A covered local transfer must not start if its durable receipt
+            # cannot be recorded. Remote operations retain the existing path.
+            self.completed.emit(False, tr('Journal local indisponible : transfert non démarré.'))
+            return
+        if receipt is not None:
+            self.recovery_id = receipt['id']
         try:
             ok, error = services.transfer_kio(self.sources, self.destination, self.move, self.progress.emit, lambda: self.cancelled, operation=self.operation)
             if ok and self.operation in ('move', 'moveas'):
@@ -87,6 +103,20 @@ class KioTransferWorker(QThread):
             from .diagnostics import _logger
             _logger().exception('Unexpected KIO transfer failure')
             ok, error = False, tr('Le transfert s’est arrêté de façon inattendue. Vérifiez la source et la destination ; les détails sont dans le journal.')
+        if receipt is not None:
+            try:
+                targets_present = ok and all(os.path.lexists(path) for path in receipt['targets'])
+                if ok and not self.partial_move and targets_present and not self.cancelled:
+                    journal.discard(receipt['id'])
+                    self.recovery_id = None
+                else:
+                    # An interrupted transfer can have published some data.
+                    # Never infer a clean rollback from a non-success response.
+                    journal.needs_review(receipt)
+                    self.recovery_uncertain = bool(ok and not self.partial_move)
+            except OSError:
+                # The initial durable pending receipt remains conservative.
+                self.recovery_uncertain = bool(ok)
         self.completed.emit(ok, error)
 
 class KioUndoWorker(QThread):
@@ -547,6 +577,16 @@ class MovementMixin(BackgroundTransfers):
         job = self.register_kio_transfer(worker, sources, destination, worker.operation, label)
 
         def complete(ok, error):
+            recovery_id = getattr(worker, 'recovery_id', None)
+            if recovery_id:
+                job['recovery_id'] = recovery_id
+            if ok and getattr(worker, 'recovery_uncertain', False):
+                message = tr('Transfert non confirmé : vérifiez la source et la destination dans Opérations.')
+                self.finish_kio_transfer(job, False, message)
+                self.record_kio_history()
+                self.show_activity_message(message, 15000)
+                self.refresh_kio_panes(sources, operation)
+                return
             cancelled = not ok and (worker.cancelled or error == tr('Transfert annulé.') or
                         (had_collision and cancelled_existing_file_conflict(sources, destination, error)))
             if ok and getattr(worker, 'partial_move', False):

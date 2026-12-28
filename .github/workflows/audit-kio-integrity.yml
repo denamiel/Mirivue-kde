@@ -1,0 +1,42 @@
+name: Intégrité KIO - interruption, saturation et conflit concurrent
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    name: Audit natif KIO (Fedora 45, volumes jetables)
+    runs-on: ubuntu-latest
+    container: fedora:45
+    timeout-minutes: 18
+    steps:
+      - run: dnf -y install git gcc-c++ cmake ninja-build qt6-qtbase-devel kf6-kio-devel kf6-kjobwidgets-devel python3 python3-pyside6 python3-pillow python3-mutagen dbus-daemon
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compiler la version native de ce commit
+        run: |
+          rpm -q kf6-kio
+          cmake -S tests/audit_kio -B /tmp/audit-kio-build -G Ninja
+          cmake --build /tmp/audit-kio-build --parallel 2
+      - name: Vérifier les interruptions de processus sur systèmes de fichiers différents
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          export PYTHONPATH="$PWD:$PWD/tests"
+          export XDG_RUNTIME_DIR=$(mktemp -d)
+          chmod 700 "$XDG_RUNTIME_DIR"
+          python3 -m unittest test_transfer_recovery test_kio_engine_contract -v
+          python3 tests/audit_kio/recovery-native.py /tmp/audit-kio-build/mirivue-kio-service
+      - name: Vérifier le refus d'écrasement et la saturation pendant le transfert
+        run: |
+          export XDG_RUNTIME_DIR=$(mktemp -d)
+          chmod 700 "$XDG_RUNTIME_DIR"
+          python3 tests/audit_kio/safe-conflict-test.py /tmp/audit-kio-build/safe-conflict
+      - name: Vérifier le presse-papiers, les conflits concurrents et l'historique
+        run: |
+          export XDG_RUNTIME_DIR=$(mktemp -d)
+          chmod 700 "$XDG_RUNTIME_DIR"
+          python3 tests/audit_kio/raw-safe-test.py /tmp/audit-kio-build/safe-raw

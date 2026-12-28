@@ -65,14 +65,56 @@ class BackgroundTransfers:
     def pending_transfers(self):
         return [j for j in getattr(self, tr('transfer_history'), []) if j[tr('state')] in (tr('En attente'), tr('En cours'), tr('Arrêt en cours'))]
 
+    def restore_unconfirmed_transfers(self):
+        from .transfer_recovery import TransferRecoveryJournal
+        journal = TransferRecoveryJournal()
+        records = journal.recover()
+        if not records:
+            return False
+        known = {job.get('recovery_id') for job in self.transfer_history if job.get('recovery_id')}
+        for receipt in records:
+            operation_id = receipt.get('id')
+            if operation_id in known:
+                continue
+            corrupt = receipt.get('corrupt')
+            message = (tr('Journal de transfert illisible : ne supposez pas que le transfert a abouti.')
+                       if corrupt else tr('Opération non confirmée. Un fichier incomplet peut être présent. Vérifiez les sources et les destinations prévues avant toute autre action.'))
+            sources = [] if corrupt else [QUrl.fromLocalFile(path).toString() for path in receipt['sources']]
+            destination = '' if corrupt else QUrl.fromLocalFile(receipt['destination']).toString()
+            errors = [] if corrupt else [tr('Destinations prévues :'), *receipt['targets']]
+            self.transfer_history.append(dict(
+                native=True, operation=receipt.get('operation'), label=tr('Transfert à vérifier'),
+                sources=sources, destination=destination, recovery_id=operation_id,
+                recovery_unresolved=bool(corrupt and operation_id is None),
+                state=tr('À vérifier'), message=message, errors=errors,
+                count=0, cancellable=False, locks=(set(), set()), url_locks=set(), plans=[]))
+        self.update_transfer_footer()
+        message = tr('Des opérations de fichiers n’ont pas été confirmées. Consultez Opérations, puis vérifiez les sources et destinations. Aucun fichier ne sera supprimé ni transféré automatiquement.')
+        self.show_activity_message(message, 0)
+        QMessageBox.warning(self, tr('Transferts à vérifier'), message)
+        return True
+
     def clear_transfer_history(self):
         terminal = {tr('Interrompu'), tr('À vérifier'), tr('Terminé'), 'Interrompu', 'À vérifier', 'Terminé', 'Interrupted', 'Needs Attention', 'Completed'}
         finished = [job for job in self.transfer_history if job.get(tr('state')) in terminal]
         if not finished:
             return 0
-        self.transfer_history[:] = [job for job in self.transfer_history if not any((job is done for done in finished))]
+        from .transfer_recovery import TransferRecoveryJournal
+        journal = TransferRecoveryJournal()
+        cleared = []
+        for job in finished:
+            if job.get('recovery_unresolved'):
+                continue
+            operation_id = job.get('recovery_id')
+            if operation_id:
+                try:
+                    journal.discard(operation_id)
+                except (OSError, ValueError):
+                    continue  # Keep the warning if its receipt cannot be removed.
+            cleared.append(job)
+        self.transfer_history[:] = [job for job in self.transfer_history if not any((job is done for done in cleared))]
         self.update_transfer_footer()
-        return len(finished)
+        return len(cleared)
 
     def transfers_locked(self, paths):
         pending = self.pending_transfers()
@@ -252,6 +294,14 @@ class BackgroundTransfers:
         stop.clicked.connect(stop_all)
 
         def clear_finished_history():
+            if any(job.get('recovery_id') for job in self.transfer_history):
+                answer = QMessageBox.question(
+                    dialog, tr('Transferts à vérifier'),
+                    tr('Avez-vous vérifié les sources et les destinations des transferts signalés ? Seuls les avertissements seront effacés, aucun fichier.'),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No)
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
             if not self.clear_transfer_history():
                 return
             tree.clear()

@@ -200,7 +200,9 @@ class TestPaneRegressions(unittest.TestCase):
         self.window.activate_pane(other)
         index = origin.model.index(0, 0)
         self.assertTrue(origin.model.setData(index, 'renamed.txt', Qt.EditRole))
-        self.drain()
+        # KIO commits asynchronously; processing a fixed number of Qt events
+        # does not prove that the worker (including the durable receipt) finished.
+        self.wait_until(lambda: not old.exists() and old.with_name('renamed.txt').exists())
         self.assertFalse(old.exists())
         self.assertTrue(old.with_name('renamed.txt').exists())
         self.assertIs(self.window.bound_pane, other)
