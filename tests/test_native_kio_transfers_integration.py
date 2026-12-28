@@ -3,6 +3,8 @@ import hashlib
 import os
 from pathlib import Path
 import tempfile
+import threading
+import time
 import unittest
 from PySide6.QtWidgets import QApplication
 from mirivue.platform_services import services
@@ -45,6 +47,35 @@ class TestNativeKioTransfers(unittest.TestCase):
         return services._kio_service_request(command, sources=[source.as_uri()],
             destination=destination.as_uri(), timeout=15, cancelled=cancelled)
 
+    def test_failed_mkdir_undo_does_not_report_success(self):
+        target = self.target / 'new'
+        ok, error = services._kio_service_request('mkdir', destination=target.as_uri(), timeout=10)
+        self.assertTrue(ok, error)
+        self.assertTrue(services._kio_undo_available)
+        late = target / 'external.txt'
+        late.write_text('external change')
+        ok, error = services._kio_service_request('undo', timeout=10)
+        self.assertFalse(ok, 'nonempty mkdir undo must never report success')
+        self.assertTrue(services._kio_history_consumed)
+        self.assertFalse(services._kio_redo_available)
+        self.assertEqual(late.read_text(), 'external change')
+
+    def test_mkdir_success_then_failed_redo_preserves_external_directory(self):
+        target = self.target / 'another'
+        ok, error = services._kio_service_request('mkdir', destination=target.as_uri(), timeout=10)
+        self.assertTrue(ok, error)
+        ok, error = services._kio_service_request('undo', timeout=10)
+        self.assertTrue(ok, error)
+        self.assertFalse(target.exists())
+        self.assertTrue(services._kio_redo_available)
+        target.mkdir()
+        (target / 'external.txt').write_text('external change')
+        ok, error = services._kio_service_request('redo', timeout=10)
+        self.assertFalse(ok)
+        self.assertTrue(services._kio_history_consumed)
+        self.assertFalse(services._kio_undo_available)
+        self.assertEqual((target / 'external.txt').read_text(), 'external change')
+
     def test_copy_preserves_complete_manifest_and_source(self):
         ok, error = self.request('copy', self.source, self.target)
         self.assertTrue(ok, error)
@@ -85,6 +116,34 @@ class TestNativeKioTransfers(unittest.TestCase):
         ok, _ = self.request('copy', self.root / 'absent', self.target)
         self.assertFalse(ok)
         self.assertEqual(list(self.target.iterdir()), [])
+
+    def test_cross_filesystem_late_file_survives_native_move(self):
+        # Destination directory creation means KIO has already enumerated the
+        # source tree. Add a child at this boundary while KIO transfers files.
+        for n in range(250):
+            (self.source / f'item-{n:03d}').write_bytes(bytes(range(256)) * 16)
+        with tempfile.TemporaryDirectory(prefix='mirivue-late-', dir='/dev/shm') as folder:
+            other = Path(folder)
+            self.assertNotEqual(other.stat().st_dev, self.source.stat().st_dev)
+            arrived = other / 'source'
+            injected = threading.Event()
+            late = self.source / 'late-external.txt'
+            def inject():
+                end = time.monotonic() + 10
+                while not arrived.is_dir() and time.monotonic() < end:
+                    time.sleep(.001)
+                if self.source.is_dir() and arrived.is_dir():
+                    late.write_text('late data must survive')
+                    injected.set()
+            injector = threading.Thread(target=inject)
+            injector.start()
+            try:
+                self.request('move', self.source, other)
+            finally:
+                injector.join(11)
+            self.assertTrue(injected.is_set(), 'test did not inject a file during the real operation')
+            survivor = late if late.exists() else arrived / late.name
+            self.assertEqual(survivor.read_text(), 'late data must survive')
 
     def test_cross_filesystem_round_trip(self):
         shared = Path('/dev/shm')

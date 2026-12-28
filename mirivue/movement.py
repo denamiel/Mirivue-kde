@@ -3,6 +3,7 @@ from .mounts import network_mount
 from .i18n import tr, trf
 tr('User-facing grouping and confirmed file moves.')
 from pathlib import Path
+import os
 from types import SimpleNamespace
 from PySide6.QtCore import Qt, QMimeData, QUrl, QThread, Signal, QTimer
 from PySide6.QtGui import QDrag
@@ -67,6 +68,7 @@ class KioTransferWorker(QThread):
         self.move = move
         self.operation = operation or (tr('move') if move else tr('copy'))
         self.cancelled = False
+        self.partial_move = False
 
     def cancel(self):
         self.cancelled = True
@@ -74,6 +76,13 @@ class KioTransferWorker(QThread):
     def run(self):
         try:
             ok, error = services.transfer_kio(self.sources, self.destination, self.move, self.progress.emit, lambda: self.cancelled, operation=self.operation)
+            if ok and self.operation in ('move', 'moveas'):
+                # KIO removes source directories non-recursively. A new child
+                # or a skipped item can leave a source behind without error.
+                # Preserve native undo, but never claim a complete move.
+                local = [url.toLocalFile() for value in self.sources
+                         if (url := QUrl(str(value))).isLocalFile()]
+                self.partial_move = any(os.path.lexists(path) for path in local)
         except Exception:
             from .diagnostics import _logger
             _logger().exception('Unexpected KIO transfer failure')
@@ -105,6 +114,35 @@ class KioDirectoryWorker(QThread):
     def run(self):
         ok, error = services.create_directory(self.parent_url, self.name)
         self.completed.emit(ok, error, self.name)
+
+class KioDirectoryBatchWorker(QThread):
+    """Prepare group destinations without waiting for the KIO lock in the GUI."""
+    completed = Signal(object, str)
+
+    def __init__(self, parent_url, names, parent=None):
+        super().__init__(parent)
+        self.parent_url = parent_url
+        self.names = tuple(names)
+
+    def run(self):
+        created = []
+        error = ''
+        try:
+            for name in self.names:
+                if self.isInterruptionRequested():
+                    error = tr('Transfert annulé.')
+                    break
+                ok, error = services.create_directory(self.parent_url, name, require_undo=True)
+                if not ok:
+                    error = error or tr('Le dossier n’a pas pu être créé.')
+                    break
+                created.append(name)
+        except Exception:
+            from .diagnostics import _logger
+            _logger().exception('Unexpected KIO directory creation failure')
+            error = tr('Le dossier n’a pas pu être créé.')
+        self.completed.emit(created, error)
+
 
 from .background_transfers import BackgroundTransfers
 
@@ -193,7 +231,7 @@ class MovementMixin(BackgroundTransfers):
         return True
 
     def undo_remote_transfer(self):
-        if self.pending_transfers():
+        if self.pending_transfers() or self.directory_batch_active() or getattr(self, 'kio_directory_worker', None) is not None or getattr(self, 'kio_redo_worker', None) is not None:
             return
         if self.file_undo_history() and self.file_undo_history()[-1][0] == "main-kio":
             self.apply_main_kio_history(True)
@@ -214,12 +252,17 @@ class MovementMixin(BackgroundTransfers):
             # start a fresh worker safely.
             if getattr(self, 'kio_undo_worker', None) is worker:
                 self.kio_undo_worker = None
-            if not ok and error:
-                QMessageBox.warning(self, tr('Annulation impossible'), readable_transfer_error(error, tr('La dernière opération de fichiers n’a pas pu être annulée.')))
-            elif ok:
-                if self.file_undo_history() and self.file_undo_history()[-1][0] == 'kio':
+            if self.file_undo_history() and self.file_undo_history()[-1][0] == 'kio':
+                if ok:
                     self.file_redo_history().append(self.file_undo_history().pop())
-                self.refresh_kio_panes()
+                elif services._kio_history_consumed:
+                    self.file_undo_history().pop()  # native command was consumed, not undone
+            if not ok:
+                # A cancelled/failed history operation may have changed a subset.
+                self.show_activity_message(tr('Annulation non confirmée. Vérifiez les fichiers.'), 15000)
+                if error and error != tr('Transfert annulé.'):
+                    QMessageBox.warning(self, tr('Annulation impossible'), readable_transfer_error(error, tr('La dernière opération de fichiers n’a pas pu être annulée.')))
+            self.refresh_kio_panes()
             self.update_kio_undo_action(services._kio_undo_available, services._kio_undo_text)
             self.update_kio_redo_action(services._kio_redo_available, services._kio_redo_text)
 
@@ -229,7 +272,7 @@ class MovementMixin(BackgroundTransfers):
         self.start_runtime_worker(worker, tr('Annulation KIO'))
 
     def redo_kio_operation(self):
-        if self.pending_transfers():
+        if self.pending_transfers() or self.directory_batch_active() or getattr(self, 'kio_directory_worker', None) is not None or getattr(self, 'kio_undo_worker', None) is not None:
             return
         if self.file_redo_history() and self.file_redo_history()[-1][0] == "main-kio":
             self.apply_main_kio_history(False)
@@ -247,12 +290,16 @@ class MovementMixin(BackgroundTransfers):
         def complete(ok, error):
             if getattr(self, 'kio_redo_worker', None) is worker:
                 self.kio_redo_worker = None
-            if not ok and error:
-                QMessageBox.warning(self, tr('Rétablissement impossible'), readable_transfer_error(error, tr('La dernière opération de fichiers n’a pas pu être rétablie.')))
-            elif ok:
-                if self.file_redo_history() and self.file_redo_history()[-1][0] == 'kio':
+            if self.file_redo_history() and self.file_redo_history()[-1][0] == 'kio':
+                if ok:
                     self.file_undo_history().append(self.file_redo_history().pop())
-                self.refresh_kio_panes()
+                elif services._kio_history_consumed:
+                    self.file_redo_history().pop()
+            if not ok:
+                self.show_activity_message(tr('Rétablissement non confirmé. Vérifiez les fichiers.'), 15000)
+                if error and error != tr('Transfert annulé.'):
+                    QMessageBox.warning(self, tr('Rétablissement impossible'), readable_transfer_error(error, tr('La dernière opération de fichiers n’a pas pu être rétablie.')))
+            self.refresh_kio_panes()
             self.update_kio_undo_action(services._kio_undo_available, services._kio_undo_text)
             self.update_kio_redo_action(services._kio_redo_available, services._kio_redo_text)
 
@@ -261,8 +308,42 @@ class MovementMixin(BackgroundTransfers):
         worker.finished.connect(worker.deleteLater)
         self.start_runtime_worker(worker, tr('Rétablissement KIO'))
 
+    def directory_batch_active(self):
+        # The completed signal, not isRunning(), is the history boundary:
+        # queued results must be recorded before another history action starts.
+        return getattr(self, 'kio_directory_batch_worker', None) is not None
+
+    def start_kio_directory_batch(self, folder, names, on_success):
+        if self.directory_batch_active() or getattr(self, 'kio_directory_worker', None) is not None:
+            self.show_activity_message(tr('Attendez la fin de la création de dossier.'), 5000)
+            return
+        worker = KioDirectoryBatchWorker(folder, names, self)
+        self.kio_directory_batch_worker = worker
+        self.update_kio_undo_action(services._kio_undo_available, services._kio_undo_text)
+        self.update_kio_redo_action(services._kio_redo_available, services._kio_redo_text)
+
+        def complete(created, error):
+            # Record each successful native command, including partial batches.
+            for _name in created:
+                self.record_kio_history()
+            self.kio_directory_batch_worker = None
+            self.update_kio_undo_action(services._kio_undo_available, services._kio_undo_text)
+            self.update_kio_redo_action(services._kio_redo_available, services._kio_redo_text)
+            if error or len(created) != len(worker.names):
+                self.refresh_kio_panes()
+                if not self.quit_requested:
+                    QMessageBox.warning(self, tr('Création impossible'), error or tr('Le dossier n’a pas pu être créé.'))
+                return
+            if not self.quit_requested:
+                on_success()
+
+        worker.completed.connect(complete)
+        worker.finished.connect(worker.deleteLater)
+        self.start_runtime_worker(worker, tr('Création de dossier'))
+        return worker
+
     def create_kio_folder(self, name):
-        if getattr(self, 'kio_directory_worker', None) is not None and self.kio_directory_worker.isRunning():
+        if self.directory_batch_active() or getattr(self, 'kio_directory_worker', None) is not None:
             return
         pane, folder = self.bound_pane, self.folder
         worker = KioDirectoryWorker(folder, name, self)
@@ -294,6 +375,9 @@ class MovementMixin(BackgroundTransfers):
         action = getattr(self, 'kio_undo_action', None)
         if action is None:
             return
+        if self.directory_batch_active():
+            action.setEnabled(False)
+            return
         if self.file_undo_history() and self.file_undo_history()[-1][0] == 'rename':
             action.setEnabled(True)
             action.setToolTip(tr('Annuler le dernier renommage intégré.'))
@@ -304,6 +388,9 @@ class MovementMixin(BackgroundTransfers):
     def update_kio_redo_action(self, available, text=''):
         action = getattr(self, 'kio_redo_action', None)
         if action is None:
+            return
+        if self.directory_batch_active():
+            action.setEnabled(False)
             return
         if self.file_redo_history() and self.file_redo_history()[-1][0] == 'rename':
             action.setEnabled(True)
@@ -462,6 +549,15 @@ class MovementMixin(BackgroundTransfers):
         def complete(ok, error):
             cancelled = not ok and (worker.cancelled or error == tr('Transfert annulé.') or
                         (had_collision and cancelled_existing_file_conflict(sources, destination, error)))
+            if ok and getattr(worker, 'partial_move', False):
+                message = tr('Déplacement incomplet : des éléments restent à la source. Vérifiez les fichiers.')
+                self.finish_kio_transfer(job, False, message)
+                # The native operation may still have moved other entries and
+                # recorded those in its own undo stack.
+                self.record_kio_history()
+                self.show_activity_message(message, 15000)
+                self.refresh_kio_panes(sources, operation)
+                return
             message = tr('Transfert annulé.') if cancelled else success if ok else readable_transfer_error(error, failure)
             self.finish_kio_transfer(job, ok, message, cancelled)
             if not ok:
@@ -694,7 +790,7 @@ class MovementMixin(BackgroundTransfers):
         paths = self.selected_entries()
         if not paths:
             return
-        if self.scanning or self.movement_locked(paths):
+        if self.scanning or self.directory_batch_active() or self.movement_locked(paths):
             QMessageBox.information(self, tr('Opération en cours'), tr('Attendez la fin du traitement des fichiers sélectionnés.'))
             return
         suggestion = suggest_folder(paths)
@@ -710,15 +806,18 @@ class MovementMixin(BackgroundTransfers):
             if target.exists() or target.is_symlink():
                 QMessageBox.information(self, tr('Dossier déjà présent'), tr('Choisissez un autre nom. Le dossier existant reste inchangé.'))
                 continue
-            ok, error = services.create_directory(self.folder, name, require_undo=True)
-            if not ok:
-                QMessageBox.warning(self, tr('Création impossible'), error)
-                return
-            self.record_kio_history()
-            job = self.move_entries(paths, target, confirmed=True)
-            # The directory remains in KIO's undo stack if a transfer fails.
-            # Ctrl+Z can then remove the empty directory consistently.
-            return
+            pane, folder = self.bound_pane, self.folder
+
+            def move_after_creation():
+                if getattr(pane, '_closed', False) or pane.folder != folder:
+                    self.show_activity_message(tr('Dossier créé. Le déplacement n’a pas été démarré.'), 5000)
+                    self.refresh_kio_panes()
+                    return
+                self.run_in_pane(pane, lambda: self.move_entries(paths, target, confirmed=True))
+
+            # KIO owns mkdir and its undo; use the worker for the lock wait.
+            # The directory remains undoable even if the transfer fails.
+            return self.start_kio_directory_batch(folder, [name], move_after_creation)
 
     def plan_moves(self, paths, destination, copy_only=False):
         plans = []

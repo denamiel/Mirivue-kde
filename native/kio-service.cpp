@@ -11,6 +11,8 @@
 #include <QTimer>
 
 #include <KIO/CopyJob>
+#include <KIO/Job>
+#include <KIO/Global>
 #include <KIO/DeleteJob>
 #include <KIO/DeleteOrTrashJob>
 #include <KIO/FileUndoManager>
@@ -187,6 +189,34 @@ private:
     }
 };
 
+// The public completion signal is emitted after both success and failure.
+ // Record errors and declined confirmations through the public UiInterface;
+ // a successful FileUndoManager command is pushed to the opposite stack.
+class ServiceUndoUi final : public KIO::FileUndoManager::UiInterface
+{
+public:
+    QString error;
+    bool cancelled = false;
+
+    void jobError(KIO::Job *job) override
+    {
+        error = job->errorString();
+        if (error.isEmpty())
+            error = QStringLiteral("L’opération KIO n’a pas abouti.");
+        cancelled = job->error() == KJob::KilledJobError || job->error() == KIO::ERR_USER_CANCELED;
+        // The requesting Mirivue window shows this error once.
+    }
+
+    bool copiedFileWasModified(const QUrl &src, const QUrl &dest,
+                              const QDateTime &srcTime, const QDateTime &destTime) override
+    {
+        const bool accepted = KIO::FileUndoManager::UiInterface::copiedFileWasModified(src, dest, srcTime, destTime);
+        if (!accepted)
+            cancelled = true;
+        return accepted;
+    }
+};
+
 class KioService final : public QObject
 {
 public:
@@ -203,17 +233,33 @@ public:
             app.exit(2);
             return;
         }
+        historyUi = new ServiceUndoUi;
+        undo->setUiInterface(historyUi);
         QObject::connect(&input, &QSocketNotifier::activated, this, [this] { readInput(); });
         QObject::connect(undo, &KIO::FileUndoManager::undoAvailable, this, [this] { emitState(); });
-        QObject::connect(undo, &KIO::FileUndoManager::undoTextChanged, this, [this] { emitState(); });
+        QObject::connect(undo, &KIO::FileUndoManager::undoTextChanged, this, [this] {
+            if (!historyRequestId.isEmpty() && historyRedo)
+                historyRecorded = true;
+            emitState();
+        });
         QObject::connect(undo, &KIO::FileUndoManager::redoAvailable, this, [this] { emitState(); });
-        QObject::connect(undo, &KIO::FileUndoManager::redoTextChanged, this, [this] { emitState(); });
+        QObject::connect(undo, &KIO::FileUndoManager::redoTextChanged, this, [this] {
+            if (!historyRequestId.isEmpty() && !historyRedo)
+                historyRecorded = true;
+            emitState();
+        });
         QObject::connect(undo, &KIO::FileUndoManager::undoJobFinished, this, [this] {
             if (!historyRequestId.isEmpty()) {
                 QJsonObject result;
                 result.insert("event", "complete");
                 result.insert("id", historyRequestId);
-                result.insert("ok", true);
+                const bool ok = historyRecorded && historyUi->error.isEmpty() && !historyUi->cancelled;
+                result.insert("ok", ok);
+                result.insert("history_consumed", true);
+                if (!ok) {
+                    result.insert("cancelled", historyUi->cancelled || historyUi->error.isEmpty());
+                    result.insert("error", historyUi->error);
+                }
                 result.insert("undo_available", undo->isUndoAvailable());
                 result.insert("undo_text", undo->undoText());
                 result.insert("redo_available", undo->isRedoAvailable());
@@ -236,6 +282,9 @@ private:
     QByteArray buffer;
     QHash<QString, KJob *> jobs;
     QString historyRequestId;
+    bool historyRedo = false;
+    bool historyRecorded = false;
+    ServiceUndoUi *historyUi = nullptr; // owned by FileUndoManager
     QString shutdownRequestId;
 
     static QUrl url(const QJsonValue &value)
@@ -415,6 +464,14 @@ private:
                 write({{"event", "complete"}, {"id", id}, {"ok", false}, {"error", redo ? "Aucune opération KIO ne peut être rétablie." : "Aucune opération KIO ne peut être annulée."}});
                 return;
             }
+            if (!historyRequestId.isEmpty() || !jobs.isEmpty()) {
+                write({{"event", "complete"}, {"id", id}, {"ok", false}, {"error", "Une opération de fichiers est déjà en cours."}});
+                return;
+            }
+            historyRedo = redo;
+            historyRecorded = false;
+            historyUi->error.clear();
+            historyUi->cancelled = false;
             historyRequestId = id;
             redo ? undo->redo() : undo->undo();
         } else if (command == "shutdown") {
