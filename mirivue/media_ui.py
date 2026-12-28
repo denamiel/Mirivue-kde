@@ -1656,7 +1656,7 @@ class MediaMixin:
 
     def organize_media(self):
         rows = self.selected_media_rows()
-        if not rows or self.movement_locked([r.path for r in rows]):
+        if not rows or self.directory_batch_active() or self.movement_locked([r.path for r in rows]):
             return
         field, ok = QInputDialog.getItem(self, tr('Organiser les médias'), tr('Créer des sous-dossiers dans le dossier actuel selon :'), [tr('Artiste'), tr('Album'), tr('Date de prise de vue')], editable=False)
         if not ok:
@@ -1695,12 +1695,18 @@ class MediaMixin:
             return
         if self.movement_locked([r.path for r in rows]):
             return
-        for folder in sorted(folders):
-            if folder.exists():
-                continue
-            ok, error = services.create_directory(self.folder, folder.name, require_undo=True)
-            if not ok:
-                QMessageBox.warning(self, tr('Création impossible'), error)
+        pane, parent = self.bound_pane, self.folder
+        names = [folder.name for folder in sorted(folders) if not folder.exists()]
+
+        def move_after_creation():
+            if getattr(pane, '_closed', False) or pane.folder != parent:
+                self.show_activity_message(tr('Dossier créé. Le déplacement n’a pas été démarré.'), 5000)
+                self.refresh_kio_panes()
                 return
-            self.record_kio_history()
-        self.move_entries([r.path for r in rows], Path(self.folder), confirmed=True, plans_override=plans)
+            self.run_in_pane(pane, lambda: self.move_entries(
+                [r.path for r in rows], Path(parent), confirmed=True, plans_override=plans))
+
+        if names:
+            self.start_kio_directory_batch(parent, names, move_after_creation)
+        elif not self.directory_batch_active():
+            move_after_creation()

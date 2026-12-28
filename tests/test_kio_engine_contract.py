@@ -1,5 +1,7 @@
 """KIO failures are terminal, visible, and never retried through another engine."""
 import unittest
+from pathlib import Path
+import tempfile
 from unittest.mock import patch
 from mirivue.movement import KioTransferWorker
 from mirivue.platform_services import services
@@ -16,6 +18,19 @@ class TestKioEngineContract(unittest.TestCase):
         self.assertFalse(results[0][0])
         self.assertIn('source et la destination', results[0][1])
         logger.return_value.exception.assert_called_once()
+
+    def test_successful_kio_move_with_source_remaining_is_partial(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / 'source'
+            source.mkdir()
+            (source / 'late-item').write_text('external change')
+            destination = Path(root) / 'destination'
+            destination.mkdir()
+            worker = KioTransferWorker([source.as_uri()], destination.as_uri(), move=True)
+            with patch.object(services, 'transfer_kio', return_value=(True, '')):
+                worker.run()
+            self.assertTrue(worker.partial_move)
+            self.assertEqual((source / 'late-item').read_text(), 'external change')
 
     def test_backend_failure_is_not_retried(self):
         worker = KioTransferWorker(['file:///source'], 'file:///destination')

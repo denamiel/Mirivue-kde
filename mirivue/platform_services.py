@@ -63,6 +63,7 @@ class PlatformServices:
         self._kio_undo_text = ''
         self._kio_redo_available = False
         self._kio_redo_text = ''
+        self._kio_history_consumed = False
         self._icon_theme_library = None
         self._semantic_colors = {}
 
@@ -466,6 +467,8 @@ class PlatformServices:
                             elif event.get('event') == 'complete' and event.get('id') == request_id:
                                 complete = event
                         if complete is not None:
+                            if command in ('undo', 'redo'):
+                                self._kio_history_consumed = bool(complete.get('history_consumed'))
                             if 'undo_available' in complete:
                                 self._update_kio_undo_state(complete.get('undo_available'), complete.get('undo_text'))
                             if 'redo_available' in complete:
@@ -499,11 +502,13 @@ class PlatformServices:
                 return False, str(error)
 
     def undo_kio(self):
+        self._kio_history_consumed = False
         if not self._kio_undo_available:
             return False, tr('Aucune opération distante à annuler.')
         return self._kio_service_request('undo', timeout=3600)
 
     def redo_kio(self):
+        self._kio_history_consumed = False
         if not self._kio_redo_available:
             return False, tr('Aucune opération de fichiers à rétablir.')
         return self._kio_service_request('redo', timeout=3600)
