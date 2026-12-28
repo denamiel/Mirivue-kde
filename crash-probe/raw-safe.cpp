@@ -22,6 +22,9 @@ extern "C" void mirivue_clipboard_release(void *);
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
+    app.setQuitOnLastWindowClosed(false);
+    QWidget window;
+    window.show();
     if (argc != 3)
         return 2;
     const QString mode = QString::fromUtf8(argv[1]);
@@ -65,7 +68,7 @@ int main(int argc, char **argv)
         if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return 3;
         file.write("external-file-must-survive");
     }
-    void *operation = mirivue_clipboard_start(nullptr, QUrl::fromLocalFile(directory).toString().toUtf8().constData(), 0);
+    void *operation = mirivue_clipboard_start(&window, QUrl::fromLocalFile(directory).toString().toUtf8().constData(), 0);
     if (!operation) return 4;
     QTimer dialogs;
     bool choseName = false;

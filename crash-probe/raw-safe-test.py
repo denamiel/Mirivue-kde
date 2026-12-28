@@ -16,7 +16,7 @@ for mode in ('text', 'image', 'existing', 'race-cancel', 'race-rename'):
                                 capture_output=True, text=True, timeout=20)
         print(result.stdout, result.stderr, flush=True)
         assert result.returncode == 0, (mode, result.returncode)
-        assert not any(item.name.startswith('.mirivue-presse-papiers-') for item in path.iterdir())
+        assert not any(item.name.startswith('.mirivue-presse-papiers-') for item in path.iterdir()), list(path.iterdir())
         if mode == 'image':
             assert (path / 'image.png').read_bytes().startswith(bytes.fromhex('89504e470d0a1a0a'))
         elif mode == 'text':
