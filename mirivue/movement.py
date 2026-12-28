@@ -69,6 +69,7 @@ class KioTransferWorker(QThread):
         self.operation = operation or (tr('move') if move else tr('copy'))
         self.cancelled = False
         self.partial_move = False
+        self.partial_transfer = False
         self.recovery_id = None
         self.recovery_uncertain = False
 
@@ -76,7 +77,7 @@ class KioTransferWorker(QThread):
         self.cancelled = True
 
     def run(self):
-        from .transfer_recovery import TransferRecoveryJournal
+        from .transfer_recovery import TransferRecoveryJournal, existing_conflict_signature
         journal = TransferRecoveryJournal()
         if self.cancelled:
             self.completed.emit(False, tr('Transfert annulé.'))
@@ -90,8 +91,17 @@ class KioTransferWorker(QThread):
             return
         if receipt is not None:
             self.recovery_id = receipt['id']
+        conflict_before = existing_conflict_signature(receipt)
         try:
-            ok, error = services.transfer_kio(self.sources, self.destination, self.move, self.progress.emit, lambda: self.cancelled, operation=self.operation)
+            outcome = {}
+            ok, error = services.transfer_kio(self.sources, self.destination, self.move, self.progress.emit, lambda: self.cancelled, operation=self.operation, outcome=outcome)
+            self.partial_transfer = outcome.get('partial') is True
+            if self.partial_transfer:
+                ok = False
+            if ok and self.operation == 'extract' and outcome.get('partial') is not False:
+                # An older native helper may return success after skipping.
+                # Do not let an unqualified protocol authorize trashing.
+                ok, error = False, tr('Extraction non confirmée : l’archive est conservée.')
             if ok and self.operation in ('move', 'moveas'):
                 # KIO removes source directories non-recursively. A new child
                 # or a skipped item can leave a source behind without error.
@@ -106,7 +116,14 @@ class KioTransferWorker(QThread):
         if receipt is not None:
             try:
                 targets_present = ok and all(os.path.lexists(path) for path in receipt['targets'])
-                if ok and not self.partial_move and targets_present and not self.cancelled:
+                # Only a job known not to have been dispatched, or a native
+                # clean cancellation/skip of one unchanged conflicting file,
+                # can clear a failed transfer without a recovery warning.
+                no_changes = (not ok and (outcome.get('started') is False or
+                              ((outcome.get('cancelled_cleanly') is True or self.partial_transfer)
+                               and conflict_before is not None
+                               and existing_conflict_signature(receipt) == conflict_before)))
+                if no_changes or (ok and not self.partial_move and targets_present and not self.cancelled):
                     journal.discard(receipt['id'])
                     self.recovery_id = None
                 else:
@@ -580,6 +597,15 @@ class MovementMixin(BackgroundTransfers):
             recovery_id = getattr(worker, 'recovery_id', None)
             if recovery_id:
                 job['recovery_id'] = recovery_id
+            if getattr(worker, 'partial_transfer', False):
+                message = (tr('Extraction incomplète : des éléments ont été ignorés. L’archive est conservée.')
+                           if worker.operation == 'extract' else tr('Transfert incomplet : des éléments ont été ignorés.'))
+                self.finish_kio_transfer(job, False, message)
+                # Keep native undo for the subset that actually completed.
+                self.record_kio_history()
+                self.show_activity_message(message, 15000)
+                self.refresh_kio_panes(sources, operation)
+                return
             if ok and getattr(worker, 'recovery_uncertain', False):
                 message = tr('Transfert non confirmé : vérifiez la source et la destination dans Opérations.')
                 self.finish_kio_transfer(job, False, message)

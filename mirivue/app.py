@@ -4581,7 +4581,9 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
             for entry in entries:
                 name = str(entry.get('name') or '')
                 if not safe_archive_entry_name(name):
-                    continue
+                    QMessageBox.warning(self, tr('Extraction impossible'),
+                                        tr('L’archive contient un nom non pris en charge ; elle a été conservée.'))
+                    return
                 url = str(entry.get('url') or '')
                 if not url:
                     child = QUrl(source)

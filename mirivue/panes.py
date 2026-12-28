@@ -178,6 +178,9 @@ class PaneMixin:
                                                 properties=properties)
 
     def report_native_place_error(self, message):
+        if str(message) == 'Transfert incomplet : des éléments ont été ignorés.':
+            self.show_activity_message(tr(str(message)), 15000)
+            return
         QMessageBox.warning(self, tr('Emplacement indisponible'), str(message))
 
     def init_panes(self, navigation, view_menu):

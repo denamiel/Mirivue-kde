@@ -1,3 +1,9 @@
+# 1.3.0-rc.3 — 29 décembre 2026 (candidat)
+
+- Traitement explicite des transferts partiels : aucune mise à la corbeille d’une archive si un membre est ignoré ou si le résultat n’est pas confirmé.
+- Journal d’intégrité : supprimer uniquement les reçus de refus avant démarrage ou de conflit simple annulé sans mutation constatée ; conserver les avertissements en cas d’incertitude.
+- Maintien de la protection temporaire contre les écrasements à risque dans KIO.
+
 # 1.3.0-rc.2 — 26 décembre 2026
 
 - Corriger « Vider la corbeille » au clic droit du panneau Emplacements, même si la corbeille n’a pas été ouverte. Vérifier son contenu par KIO de manière asynchrone, sans modifier la navigation ni la confirmation avant suppression.

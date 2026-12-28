@@ -82,7 +82,9 @@ class TestPanelTransfersGui(unittest.TestCase):
             QTest.qWait(5)
         self.assertTrue(condition(), 'le transfert ou sa mise à jour ne s’est pas terminé')
 
-    def transfer(self, sources, destination, move, progress, cancelled, operation=None):
+    def transfer(self, sources, destination, move, progress, cancelled, operation=None, outcome=None):
+        if outcome is not None:
+            outcome['partial'] = False
         operation = operation or ('move' if move else 'copy')
         self.calls.append((operation, list(sources), destination))
         folder = Path(QUrl(destination).toLocalFile())
@@ -109,6 +111,40 @@ class TestPanelTransfersGui(unittest.TestCase):
         pane.model.add(basic_entry(path))
         self.drain()
         return path
+
+    def test_partial_archive_extraction_never_trashes_archive(self):
+        import zipfile
+        archive = self.root / 'archive.zip'
+        with zipfile.ZipFile(archive, 'w') as stream:
+            stream.writestr('note.txt', 'new archive bytes')
+            stream.writestr('other.txt', 'other contents')
+        original = archive.read_bytes()
+        destination = Path(self.window.panes[1].folder)
+        (destination / 'note.txt').write_text('existing bytes')
+        calls = []
+        def partial(sources, target, move, progress, cancelled, operation=None, outcome=None):
+            calls.append(operation)
+            if operation == 'extract':
+                # The actual native skip behaviour is independently exercised
+                # in the KIO audit; drive the UI through its production worker.
+                (destination / 'other.txt').write_text('other contents')
+                outcome['partial'] = True
+                return False, 'Transfert incomplet : des éléments ont été ignorés.'
+            self.fail('Archive disposal must never be dispatched after a partial extraction')
+        self.wait_for(lambda: not self.window.scanning)
+        with patch.object(services, 'list_kio_location', return_value=[{'name': 'note.txt'}, {'name': 'other.txt'}]), \
+             patch.object(services, 'transfer_kio', side_effect=partial):
+            self.window.extract_archive(archive, destination, trash_after=True)
+            self.wait_for(lambda: bool(self.window.transfer_history) and not self.window.pending_transfers())
+            QTest.qWait(150)
+            self.drain()
+        self.assertEqual(calls, ['extract'])
+        self.assertEqual(archive.read_bytes(), original)
+        self.assertEqual((destination / 'note.txt').read_text(), 'existing bytes')
+        self.assertEqual((destination / 'other.txt').read_text(), 'other contents')
+        result = self.window.transfer_history[-1]
+        self.assertEqual(result['state'], 'À vérifier')
+        self.assertIn('Extraction incomplète', result['message'])
 
     def select(self, pane, paths):
         self.window.activate_pane(pane)

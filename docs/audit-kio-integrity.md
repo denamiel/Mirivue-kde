@@ -30,3 +30,9 @@ ni d’assurance sur les opérations effectuées par un logiciel tiers ou sur
 tous les protocoles distants. Un journal ne remplace pas une sauvegarde.
 Il faut une correction amont de KIO et requalifier le remplacement avant
 sa réactivation. Les candidats ne constituent pas une publication.
+
+## Seconde contre-expertise, 29 décembre 2026
+
+- Reproduction indépendante du conflit ignoré : [Fedora 45 / KIO 6.33](https://github.com/denamiel/Mirivue-kde/actions/runs/52408399013/job/162114049645). `native_ok=1` pour le fichier et le dossier ignorés, alors que seule la copie ordinaire est effective. Le résultat exporté doit être partiel ; l’historique natif de la sous-opération réussie reste valide. Aucun compte d’éléments ignorés n’est inventé après « Ignorer tout ». Les extractions partielles ou non confirmées n’autorisent jamais la mise à la corbeille de l’archive.
+- Un reçu est écarté après un refus explicite avant démarrage, ou après une annulation/ignorance confirmée d’un seul conflit de fichiers réguliers avec les deux identités et les métadonnées des répertoires parents inchangées. Ce contrôle ne dispense jamais du reçu en cas d’arrêt brutal, de dossiers, de mutation, ou de résultat inconnu.
+- Nouveau numéro candidat : 1.3.0-rc.3 ; ne pas publier avant les qualifications. Le lien Debian/Kubuntu reste celui du dernier paquet réellement publié.

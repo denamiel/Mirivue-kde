@@ -333,9 +333,16 @@ private:
         QJsonObject result;
         result.insert("event", "complete");
         result.insert("id", id);
-        result.insert("ok", !job->error());
-        result.insert("cancelled", job->error() == KJob::KilledJobError);
-        if (job->error() == KIO::ERR_USER_CANCELED)
+        const bool partial = mirivueTransferPartial(job);
+        // Leave KIO's native job and undo record intact; only the exported
+        // outcome is incomplete. In particular, never authorize follow-up
+        // disposal of an archive after a user skipped one of its members.
+        result.insert("ok", !job->error() && !partial);
+        result.insert("partial", partial);
+        result.insert("cancelled", job->error() == KJob::KilledJobError || job->error() == KIO::ERR_USER_CANCELED);
+        if (partial)
+            result.insert("error", mirivueIncompleteTransferMessage());
+        else if (job->error() == KIO::ERR_USER_CANCELED)
             result.insert("error", "Transfert annulé.");
         else if (job->error())
             // For KIO jobs errorText() is only the error argument (often a
@@ -365,13 +372,13 @@ private:
         const bool destinationless = trashing || command == "restore" || command == "delete";
         const QUrl destination = trashing ? QUrl(QStringLiteral("trash:/")) : url(request.value("destination"));
         if (id.isEmpty() || jobs.contains(id) || (!destinationless && (!destination.isValid() || destination.scheme().isEmpty()))) {
-            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"error", "Requête KIO invalide."}});
+            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"started", false}, {"error", "Requête KIO invalide."}});
             return;
         }
 
         // A read-only mount cannot be made writable by a KIO authorization prompt.
         if (!destinationless && onReadOnlyFilesystem(destination)) {
-            write({{"event", "complete"}, {"id", id}, {"ok", false},
+            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"started", false},
                    {"error", "Le système de fichiers de destination est en lecture seule."}});
             return;
         }
@@ -386,7 +393,7 @@ private:
         }
 
         if (command != "copy" && command != "move" && command != "copyas" && command != "moveas" && command != "link" && command != "trash" && command != "restore" && command != "delete") {
-            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"error", "Commande KIO inconnue."}});
+            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"started", false}, {"error", "Commande KIO inconnue."}});
             return;
         }
         QList<QUrl> sources;
@@ -400,15 +407,15 @@ private:
         }
         // All or nothing: never operate on a silently reduced selection.
         if (invalidSource) {
-            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"error", "Requête KIO invalide : une source n'est pas une URL complète."}});
+            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"started", false}, {"error", "Requête KIO invalide : une source n'est pas une URL complète."}});
             return;
         }
         if (sources.isEmpty()) {
-            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"error", "Aucune source KIO valide."}});
+            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"started", false}, {"error", "Aucune source KIO valide."}});
             return;
         }
         if ((command == "copyas" || command == "moveas") && sources.size() != 1) {
-            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"error", "Un seul élément est attendu pour ce nom de destination."}});
+            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"started", false}, {"error", "Un seul élément est attendu pour ce nom de destination."}});
             return;
         }
         KJob *job = nullptr;

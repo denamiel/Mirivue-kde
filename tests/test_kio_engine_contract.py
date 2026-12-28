@@ -49,4 +49,18 @@ class TestKioEngineContract(unittest.TestCase):
         transfer.assert_called_once()
         self.assertEqual(results, [(False, 'destination indisponible')])
 
+    def test_extraction_never_succeeds_after_skip_or_legacy_reply(self):
+        for outcome in ({'partial': True}, {}, {'partial': False}):
+            with self.subTest(outcome=outcome):
+                worker = KioTransferWorker(['zip:/archive.zip/note.txt'], 'file:///destination', operation='extract')
+                results = []
+                worker.completed.connect(lambda ok, error: results.append((ok, error)))
+                def transfer(*args, **kwargs):
+                    kwargs['outcome'].update(outcome)
+                    return True, ''
+                with patch.object(services, 'transfer_kio', side_effect=transfer):
+                    worker.run()
+                self.assertEqual(results[0][0], outcome.get('partial') is False)
+                self.assertEqual(worker.partial_transfer, outcome.get('partial') is True)
+
 if __name__ == '__main__': unittest.main()
