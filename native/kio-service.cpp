@@ -10,6 +10,7 @@
 #include <QFileInfo>
 #include <QTimer>
 
+#include "safe-transfer-ui.h"
 #include <KIO/CopyJob>
 #include <KIO/Job>
 #include <KIO/Global>
@@ -427,9 +428,9 @@ private:
             job = KIO::move(sources, destination);
         else
             job = KIO::copy(sources, destination);
-        // KIO owns conflict handling; attach its normal Plasma UI delegate so
-        // name collisions can present the native merge/replace/skip choices.
-        job->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, nullptr));
+        // Keep the native KDE conflict dialog but fail closed on replacement:
+        // KIO can discard the prior destination after mid-copy disk exhaustion.
+        job->setUiDelegate(new MirivueSafeTransferDelegate);
         jobs.insert(id, job);
         if (command == "copy" || command == "copyas")
             undo->recordCopyJob(static_cast<KIO::CopyJob *>(job));
