@@ -1,0 +1,31 @@
+name: Audit KIO - réception durable après interruption
+on:
+  push:
+    branches: [codex/audit-claude-kde-recovery-probe]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    container: fedora:45
+    timeout-minutes: 12
+    steps:
+      - run: dnf -y install git gcc-c++ cmake ninja-build qt6-qtbase-devel kf6-kio-devel python3 python3-pyside6 python3-pillow python3-mutagen dbus-daemon
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compiler l'API KIO réellement installée
+        run: |
+          rpm -q kf6-kio
+          cmake -S crash-probe -B /tmp/probe-build -G Ninja
+          cmake --build /tmp/probe-build --target mirivue-kio-service --parallel 2
+      - name: Tests du journal et du redémarrage Qt réel
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          export PYTHONPATH="$PWD:$PWD/tests"
+          export XDG_RUNTIME_DIR=$(mktemp -d)
+          chmod 700 "$XDG_RUNTIME_DIR"
+          python3 -m unittest test_transfer_recovery test_kio_engine_contract -v
+          python3 crash-probe/recovery-native.py /tmp/probe-build/mirivue-kio-service
