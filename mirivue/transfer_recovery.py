@@ -55,6 +55,33 @@ def local_transfer(operation, sources, destination):
     return {"operation": operation, "sources": originals, "destination": target, "targets": targets}
 
 
+def existing_conflict_signature(receipt):
+    """Evidence for a clean, single regular-file conflict cancellation.
+
+    The native job must also have explicitly cancelled/finished with a skip.
+    Compare identities, ctime, contents metadata and parent membership
+    timestamps; no recursive walk and no assumptions for directories,
+    symlinks, missing entries, renamed targets, or unknown job termination.
+    """
+    if not receipt or len(receipt['sources']) != 1:
+        return None
+    source, target = map(Path, (receipt['sources'][0], receipt['targets'][0]))
+    if source == target:
+        return None
+    try:
+        identities = [source.lstat(), target.lstat()]
+        parents = [source.parent.stat(), target.parent.stat()]
+        if not all(stat.S_ISREG(info.st_mode) for info in identities):
+            return None
+        if not all(stat.S_ISDIR(info.st_mode) for info in parents):
+            return None
+        return tuple((info.st_dev, info.st_ino, info.st_mode, info.st_size,
+                      info.st_mtime_ns, info.st_ctime_ns, info.st_nlink)
+                     for info in identities + parents)
+    except OSError:
+        return None
+
+
 def _process_matches(receipt):
     try:
         pid = receipt["pid"]

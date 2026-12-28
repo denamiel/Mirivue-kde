@@ -410,8 +410,13 @@ void *mirivue_places_create(void *parent, PlaceCallback activated, PlaceCallback
                                                       const QByteArray message = finished->errorString().toUtf8();
                                                       errorReported(message.constData());
                                                   }
-                                              } else if (dropped) {
-                                                  dropped("completed");
+                                              } else {
+                                                  if (dropped)
+                                                      dropped("completed"); // refresh the actual subset
+                                                  if (mirivueTransferPartial(finished) && errorReported) {
+                                                      const QByteArray message = mirivueIncompleteTransferMessage().toUtf8();
+                                                      errorReported(message.constData());
+                                                  }
                                               }
                                           });
                      });
@@ -482,8 +487,13 @@ void *mirivue_navigator_create(void *parent, void *places, const char *initial,
                                                       const QByteArray message = finished->errorString().toUtf8();
                                                       errorReported(message.constData());
                                                   }
-                                              } else if (dropCompleted) {
-                                                  dropCompleted("completed");
+                                              } else {
+                                                  if (dropCompleted)
+                                                      dropCompleted("completed"); // refresh the actual subset
+                                                  if (mirivueTransferPartial(finished) && errorReported) {
+                                                      const QByteArray message = mirivueIncompleteTransferMessage().toUtf8();
+                                                      errorReported(message.constData());
+                                                  }
                                               }
                                           });
                      });

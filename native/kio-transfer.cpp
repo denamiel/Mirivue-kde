@@ -87,8 +87,13 @@ int main(int argc, char **argv)
     QObject::connect(job, SIGNAL(percentChanged(KJob*,ulong)), &relay, SLOT(progress(KJob*,ulong)));
     QObject::connect(job, &KJob::result, [&app, job](KJob *) {
         QJsonObject result;
-        result.insert("ok", !job->error());
-        if (job->error())
+        const bool partial = mirivueTransferPartial(job);
+        result.insert("ok", !job->error() && !partial);
+        result.insert("partial", partial);
+        result.insert("cancelled", job->error() == KJob::KilledJobError || job->error() == KIO::ERR_USER_CANCELED);
+        if (partial)
+            result.insert("error", mirivueIncompleteTransferMessage());
+        else if (job->error())
             result.insert("error", job->errorText());
         fprintf(stdout, "%s\n", QJsonDocument(result).toJson(QJsonDocument::Compact).constData());
         fflush(stdout);

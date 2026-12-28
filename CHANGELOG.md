@@ -1,3 +1,9 @@
+# 1.2.1 — 29 décembre 2026 (candidat)
+
+- Traitement explicite des transferts partiels : aucune mise à la corbeille d’une archive si un membre est ignoré ou si le résultat n’est pas confirmé.
+- Journal d’intégrité : supprimer uniquement les reçus de refus avant démarrage ou de conflit simple annulé sans mutation constatée ; conserver les avertissements en cas d’incertitude.
+- Maintien de la protection temporaire contre les écrasements à risque dans KIO.
+
 # 1.2.0 — 23 décembre 2026
 
 - Corriger « Tout sélectionner » et « Inverser la sélection » dans le menu Édition, même lorsque la vue de fichiers ne détient pas le focus. Préserver les raccourcis et les champs de saisie.

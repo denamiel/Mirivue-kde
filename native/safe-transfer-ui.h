@@ -8,19 +8,45 @@
 #include <QDialog>
 #include <QPointer>
 #include <QUrl>
+#include <QVariant>
 #include <QWidget>
 #include <KIO/CopyJob>
 #include <KIO/DropJob>
+#include <KIO/AskUserActionInterface>
 #include <KIO/JobUiDelegate>
 #include <KIO/RenameDialog>
 #include <KIO/WidgetsAskUserActionHandler>
 
+inline bool mirivueTransferSkipped(const KJob *job)
+{
+    return job && job->property("mirivueSkippedItem").toBool();
+}
+
+inline bool mirivueTransferPartial(const KJob *job)
+{
+    return job && !job->error() && mirivueTransferSkipped(job);
+}
+
+inline QString mirivueIncompleteTransferMessage()
+{
+    return QStringLiteral("Transfert incomplet : des éléments ont été ignorés.");
+}
+
 class MirivueSafeTransferHandler final : public KIO::WidgetsAskUserActionHandler
 {
 public:
-    explicit MirivueSafeTransferHandler(QWidget *window = nullptr)
-        : parentWindow(window)
-    {}
+    explicit MirivueSafeTransferHandler(QWidget *window = nullptr, KJob *aggregate = nullptr)
+        : parentWindow(window), aggregateJob(aggregate)
+    {
+        // KIO also offers Skip/Skip All on non-conflict errors. Observe the
+        // native handler's answer before the job consumes it; never count
+        // automatic skips as a known number of files.
+        QObject::connect(this, &KIO::AskUserActionInterface::askUserSkipResult,
+                         this, [this](KIO::SkipDialog_Result result, KJob *job) {
+            if (result == KIO::Result_Skip || result == KIO::Result_AutoSkip)
+                markSkipped(job);
+        });
+    }
 
     void askUserRename(KJob *job, const QString &title, const QUrl &src,
                        const QUrl &dest, KIO::RenameDialog_Options options,
@@ -74,6 +100,8 @@ public:
                 case KIO::Result_AutoSkip:
                     if (!options.testFlag(KIO::RenameDialog_Skip))
                         result = KIO::Result_Cancel;
+                    else
+                        markSkipped(live.data());
                     break;
                 case KIO::Result_Cancel:
                     break;
@@ -88,15 +116,23 @@ public:
     }
 
 private:
+    void markSkipped(KJob *job)
+    {
+        if (job)
+            job->setProperty("mirivueSkippedItem", true);
+        if (aggregateJob)
+            aggregateJob->setProperty("mirivueSkippedItem", true);
+    }
     QPointer<QWidget> parentWindow;
+    QPointer<KJob> aggregateJob;
 };
 
 class MirivueSafeTransferDelegate final : public KIO::JobUiDelegate
 {
 public:
-    explicit MirivueSafeTransferDelegate(QWidget *window = nullptr)
+    explicit MirivueSafeTransferDelegate(QWidget *window = nullptr, KJob *aggregate = nullptr)
         : KIO::JobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, window,
-                             {new MirivueSafeTransferHandler(window)})
+                             {new MirivueSafeTransferHandler(window, aggregate)})
     {}
 };
 
@@ -106,7 +142,7 @@ inline void mirivueProtectDropJob(KIO::DropJob *job, QWidget *window)
     const QPointer<QWidget> parent(window);
     // CopyJob is created by the native action chooser. Give the child its
     // own delegate as well; KIO could otherwise install a default handler.
-    QObject::connect(job, &KIO::DropJob::copyJobStarted, job, [parent](KIO::CopyJob *copy) {
-        copy->setUiDelegate(new MirivueSafeTransferDelegate(parent.data()));
+    QObject::connect(job, &KIO::DropJob::copyJobStarted, job, [parent, job](KIO::CopyJob *copy) {
+        copy->setUiDelegate(new MirivueSafeTransferDelegate(parent.data(), job));
     });
 }

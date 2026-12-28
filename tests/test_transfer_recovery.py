@@ -135,6 +135,41 @@ while True: time.sleep(1)
             self.assertFalse(results[0][0])
             self.assertEqual(self.source.read_bytes(), b'complete source')
 
+    def test_explicit_native_preflight_rejection_does_not_leave_warning(self):
+        with patch('mirivue.transfer_recovery.state_directory', return_value=self.state):
+            worker = KioTransferWorker([self.source.as_uri()], self.destination.as_uri())
+            def reject(*args, **kwargs):
+                kwargs['outcome']['started'] = False
+                return False, 'Destination en lecture seule.'
+            with patch.object(services, 'transfer_kio', side_effect=reject):
+                worker.run()
+            self.assertIsNone(worker.recovery_id)
+            self.assertEqual(self.journal.recover(), [])
+            self.assertEqual(self.source.read_bytes(), b'complete source')
+
+    def test_only_unchanged_clean_single_file_cancellation_clears_receipt(self):
+        target = self.destination / self.source.name
+        target.write_bytes(b'old destination')
+        with patch('mirivue.transfer_recovery.state_directory', return_value=self.state):
+            for mutation in ('none', 'target', 'sibling', 'unknown'):
+                with self.subTest(mutation=mutation):
+                    worker = KioTransferWorker([self.source.as_uri()], self.destination.as_uri())
+                    def cancel(*args, **kwargs):
+                        kwargs['outcome']['started'] = True
+                        if mutation != 'unknown':
+                            kwargs['outcome']['cancelled_cleanly'] = True
+                        if mutation == 'target':
+                            target.write_bytes(b'partial data')
+                        if mutation == 'sibling':
+                            (self.destination / 'renamed-copy.bin').write_bytes(b'partial data')
+                        return False, 'Transfert annulé.'
+                    with patch.object(services, 'transfer_kio', side_effect=cancel):
+                        worker.run()
+                    self.assertEqual(worker.recovery_id is None, mutation == 'none')
+                    if mutation != 'none':
+                        self.assertEqual(len(self.journal.recover()), 1)
+                        self.journal.discard(worker.recovery_id)
+
     def test_success_without_expected_target_stays_uncertain(self):
         with patch('mirivue.transfer_recovery.state_directory', return_value=self.state):
             worker = KioTransferWorker([self.source.as_uri()], self.destination.as_uri())

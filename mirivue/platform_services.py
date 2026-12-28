@@ -398,8 +398,10 @@ class PlatformServices:
             except BlockingIOError:
                 select.select([], [self._kio_input_fd], [], 2)
 
-    def _kio_service_request(self, command, *, sources=(), destination='', progress=None, cancelled=None, timeout=300):
+    def _kio_service_request(self, command, *, sources=(), destination='', progress=None, cancelled=None, timeout=300, outcome=None):
         """Send one request to the session-scoped KIO service."""
+        if outcome is not None:
+            outcome['started'] = False
         if cancelled is not None and cancelled():
             return False, tr('Transfert annulé.')
         with _kio_turn(self._kio_lock, cancelled) as acquired:
@@ -421,6 +423,9 @@ class PlatformServices:
             if destination:
                 payload['destination'] = str(destination)
             try:
+                # Even a failed dispatch may have reached the native service.
+                if outcome is not None:
+                    outcome['started'] = True
                 self._write_kio_service(payload)
                 selector = selectors.DefaultSelector()
                 selector.register(self._kio_output_fd, selectors.EVENT_READ)
@@ -473,9 +478,16 @@ class PlatformServices:
                                 self._update_kio_undo_state(complete.get('undo_available'), complete.get('undo_text'))
                             if 'redo_available' in complete:
                                 self._update_kio_redo_state(complete.get('redo_available'), complete.get('redo_text'))
+                            if outcome is not None:
+                                if complete.get('started') is False:
+                                    outcome['started'] = False
+                                if isinstance(complete.get('partial'), bool):
+                                    outcome['partial'] = complete['partial']
+                                if complete.get('cancelled') is True:
+                                    outcome['cancelled_cleanly'] = True
                             if cancel_sent or complete.get('cancelled'):
                                 return False, tr('Transfert annulé.')
-                            return bool(complete.get('ok')), str(complete.get('error') or '')
+                            return bool(complete.get('ok')) and not bool(complete.get('partial')), str(complete.get('error') or '')
 
                         if process.poll() is not None:
                             self._close_kio_service()
@@ -571,7 +583,9 @@ class PlatformServices:
         except OSError as error:
             return False, str(error)
 
-    def transfer_kio(self, sources: list[str], destination: str, move: bool = False, progress=None, cancelled=None, operation=None) -> tuple[bool, str]:
+    def transfer_kio(self, sources: list[str], destination: str, move: bool = False, progress=None, cancelled=None, operation=None, outcome=None) -> tuple[bool, str]:
+        if outcome is not None:
+            outcome['started'] = False
         command = operation or (tr('move') if move else tr('copy'))
         # Extraction is a copy from a KIO archive URL.  Keep its distinct
         # user-facing label in Mirivue while sending the native copy command
@@ -583,7 +597,7 @@ class PlatformServices:
         if self.tool_path(tr('mirivue-kio-service')):
             result = self._kio_service_request(command, sources=sources,
                                                destination=destination, progress=progress,
-                                               cancelled=cancelled, timeout=None)
+                                               cancelled=cancelled, timeout=None, outcome=outcome)
             if result[0] or result[1] != tr('Service de transfert de fichiers indisponible.'):
                 return result
         if command in (tr('copyas'), tr('moveas')):
@@ -599,6 +613,8 @@ class PlatformServices:
             arguments = [tool, command, *map(str, sources)]
             if command != tr('trash'):
                 arguments.append(str(destination))
+            if outcome is not None:
+                outcome['started'] = True
             process = subprocess.Popen(arguments, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
             selector = selectors.DefaultSelector()
             output = {process.stdout: bytearray(), process.stderr: bytearray()}
@@ -656,7 +672,11 @@ class PlatformServices:
                         progress(int(item['progress']))
                 else:
                     payload = item
-            ok = bool(process.returncode == 0 and payload.get(tr('ok')))
+            if outcome is not None and isinstance(payload.get('partial'), bool):
+                outcome['partial'] = payload['partial']
+            if outcome is not None and payload.get('cancelled') is True:
+                outcome['cancelled_cleanly'] = True
+            ok = bool(process.returncode == 0 and payload.get(tr('ok')) and not payload.get('partial'))
             error = str(payload.get(tr('error'), ''))
             if not ok and not error:
                 error = stderr_tail.decode(errors='replace').strip()
