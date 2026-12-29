@@ -1,0 +1,65 @@
+name: Publication Kubuntu 26.04 vérifiée — 1.2.1
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publier-kubuntu-1-2-1.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: publication-arch
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Vérifier les contrôles du commit et l’artefact exact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=denamiel/Mirivue-kde
+          sha=578411c18041753292934e17ce7134288d0ad093
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(gh api "repos/$repo/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
+          gh api "repos/$repo/compare/$sha...$GITHUB_SHA" | jq -e '.status == "ahead" and (.files|length == 1) and .files[0].filename == ".github/workflows/publier-kubuntu-1-2-1.yml"'
+          for id in 52449014183 52449014221 52449014266; do
+            gh api "repos/$repo/actions/runs/$id" | jq -e --arg sha "$sha" '.head_sha == $sha and .event == "push" and .head_branch == "main" and .conclusion == "success"'
+          done
+          gh api "repos/$repo/actions/runs/52456410009" | jq -e '.head_sha == "de32b08f7b3db9b2b9b8161900b757f195715631"'
+          for id in 162274607642 162274608225; do
+            gh api "repos/$repo/actions/jobs/$id" | jq -e '.run_id == 52456410009 and .conclusion == "success"'
+          done
+          gh api "repos/$repo/actions/artifacts/18118785142" | jq -e '.name == "kubuntu-kde-121" and .expired == false and .digest == "sha256:234e11b353ce35e04fe9f1d76c5b1a2fddd9172b1e08d112c8b332bea6f44062" and .workflow_run.id == 52456410009'
+          gh api "repos/$repo/actions/artifacts/18118785142/zip" > package.zip
+          echo '234e11b353ce35e04fe9f1d76c5b1a2fddd9172b1e08d112c8b332bea6f44062  package.zip' | sha256sum -c
+          mkdir dist
+          unzip -q package.zip -d dist
+          cd dist
+          test "$(ls -1 | wc -l)" = 2
+          sha256sum -c SHA256SUMS
+          test "$(dpkg-deb -f mirivue-kde_1.2.1-1_amd64.deb Version)" = 1.2.1-1
+          test "$(dpkg-deb -f mirivue-kde_1.2.1-1_amd64.deb Architecture)" = amd64
+      - name: Publier le paquet déjà qualifié sans remplacer une version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha=578411c18041753292934e17ce7134288d0ad093
+          repo=denamiel/Mirivue-kde
+          tag=kubuntu-26.04-deb-v1.2.1-1
+          if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+            echo "Une publication existe déjà : aucune substitution."
+            exit 1
+          fi
+          gh release create "$tag" --repo "$repo" --target "$sha" --draft --title "Mirivue KDE 1.2.1 pour Kubuntu 26.04 (amd64)" --notes 'Paquet KDE natif pour Kubuntu 26.04 x86-64. Debian 13 fournit une version de KIO trop ancienne. Installer avec sudo apt install ./mirivue-kde_1.2.1-1_amd64.deb. Qualifications du commit : https://github.com/denamiel/Mirivue-kde/actions/runs/52449014221. Les déplacements NTFS-3G/FUSE et entre volumes proposent une copie explicite avec original conservé.'
+          gh release upload "$tag" --repo "$repo" mirivue-kde_1.2.1-1_amd64.deb SHA256SUMS
+          verify=$(mktemp -d)
+          gh release download "$tag" --repo "$repo" --dir "$verify"
+          (cd "$verify"; sha256sum -c SHA256SUMS)
+          cmp SHA256SUMS "$verify/SHA256SUMS"
+          test "$(gh release view "$tag" --repo "$repo" --json targetCommitish --jq .targetCommitish)" = "$sha"
+          gh release edit "$tag" --repo "$repo" --draft=false --latest=false
