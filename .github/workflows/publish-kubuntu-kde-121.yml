@@ -12,6 +12,7 @@ jobs:
     timeout-minutes: 35
     container: ubuntu:26.04
     steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
       - uses: actions/checkout@v4
         with:
           ref: 578411c18041753292934e17ce7134288d0ad093
