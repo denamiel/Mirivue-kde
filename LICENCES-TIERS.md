@@ -67,10 +67,11 @@ restent fournis par KDE/la distribution, sans copie de leurs exécutables.
 
 ## Code natif original sous MIT
 
-Les vingt-quatre fichiers suivants portent un en-tête MIT ; les sources Dolphin ne
+Les vingt-sept fichiers suivants portent un en-tête MIT ; les sources Dolphin ne
 sont pas incluses dans cette liste.
 
 - `native/clipboard-paste.cpp`
+- `native/clipboard-safe-put.h`
 - `native/desktop-dialogs.cpp`
 - `native/desktop-shortcuts.cpp`
 - `native/file-properties.cpp`
@@ -86,6 +87,8 @@ sont pas incluses dans cette liste.
 - `native/kio-service.cpp`
 - `native/kio-transfer.cpp`
 - `native/location-url.h`
+- `native/safe-transfer-ui.h`
+- `native/safe-move-volume.h`
 - `native/open-with-menu.cpp`
 - `native/path-navigator.cpp`
 - `native/path-navigator.h`

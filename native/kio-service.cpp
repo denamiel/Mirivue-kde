@@ -10,7 +10,11 @@
 #include <QFileInfo>
 #include <QTimer>
 
+#include "safe-transfer-ui.h"
+#include "safe-move-volume.h"
 #include <KIO/CopyJob>
+#include <KIO/Job>
+#include <KIO/Global>
 #include <KIO/DeleteJob>
 #include <KIO/DeleteOrTrashJob>
 #include <KIO/FileUndoManager>
@@ -187,6 +191,34 @@ private:
     }
 };
 
+// The public completion signal is emitted after both success and failure.
+ // Record errors and declined confirmations through the public UiInterface;
+ // a successful FileUndoManager command is pushed to the opposite stack.
+class ServiceUndoUi final : public KIO::FileUndoManager::UiInterface
+{
+public:
+    QString error;
+    bool cancelled = false;
+
+    void jobError(KIO::Job *job) override
+    {
+        error = job->errorString();
+        if (error.isEmpty())
+            error = QStringLiteral("L’opération KIO n’a pas abouti.");
+        cancelled = job->error() == KJob::KilledJobError || job->error() == KIO::ERR_USER_CANCELED;
+        // The requesting Mirivue window shows this error once.
+    }
+
+    bool copiedFileWasModified(const QUrl &src, const QUrl &dest,
+                              const QDateTime &srcTime, const QDateTime &destTime) override
+    {
+        const bool accepted = KIO::FileUndoManager::UiInterface::copiedFileWasModified(src, dest, srcTime, destTime);
+        if (!accepted)
+            cancelled = true;
+        return accepted;
+    }
+};
+
 class KioService final : public QObject
 {
 public:
@@ -203,17 +235,33 @@ public:
             app.exit(2);
             return;
         }
+        historyUi = new ServiceUndoUi;
+        undo->setUiInterface(historyUi);
         QObject::connect(&input, &QSocketNotifier::activated, this, [this] { readInput(); });
         QObject::connect(undo, &KIO::FileUndoManager::undoAvailable, this, [this] { emitState(); });
-        QObject::connect(undo, &KIO::FileUndoManager::undoTextChanged, this, [this] { emitState(); });
+        QObject::connect(undo, &KIO::FileUndoManager::undoTextChanged, this, [this] {
+            if (!historyRequestId.isEmpty() && historyRedo)
+                historyRecorded = true;
+            emitState();
+        });
         QObject::connect(undo, &KIO::FileUndoManager::redoAvailable, this, [this] { emitState(); });
-        QObject::connect(undo, &KIO::FileUndoManager::redoTextChanged, this, [this] { emitState(); });
+        QObject::connect(undo, &KIO::FileUndoManager::redoTextChanged, this, [this] {
+            if (!historyRequestId.isEmpty() && !historyRedo)
+                historyRecorded = true;
+            emitState();
+        });
         QObject::connect(undo, &KIO::FileUndoManager::undoJobFinished, this, [this] {
             if (!historyRequestId.isEmpty()) {
                 QJsonObject result;
                 result.insert("event", "complete");
                 result.insert("id", historyRequestId);
-                result.insert("ok", true);
+                const bool ok = historyRecorded && historyUi->error.isEmpty() && !historyUi->cancelled;
+                result.insert("ok", ok);
+                result.insert("history_consumed", true);
+                if (!ok) {
+                    result.insert("cancelled", historyUi->cancelled || historyUi->error.isEmpty());
+                    result.insert("error", historyUi->error);
+                }
                 result.insert("undo_available", undo->isUndoAvailable());
                 result.insert("undo_text", undo->undoText());
                 result.insert("redo_available", undo->isRedoAvailable());
@@ -236,6 +284,9 @@ private:
     QByteArray buffer;
     QHash<QString, KJob *> jobs;
     QString historyRequestId;
+    bool historyRedo = false;
+    bool historyRecorded = false;
+    ServiceUndoUi *historyUi = nullptr; // owned by FileUndoManager
     QString shutdownRequestId;
 
     static QUrl url(const QJsonValue &value)
@@ -283,9 +334,16 @@ private:
         QJsonObject result;
         result.insert("event", "complete");
         result.insert("id", id);
-        result.insert("ok", !job->error());
-        result.insert("cancelled", job->error() == KJob::KilledJobError);
-        if (job->error() == KIO::ERR_USER_CANCELED)
+        const bool partial = mirivueTransferPartial(job);
+        // Leave KIO's native job and undo record intact; only the exported
+        // outcome is incomplete. In particular, never authorize follow-up
+        // disposal of an archive after a user skipped one of its members.
+        result.insert("ok", !job->error() && !partial);
+        result.insert("partial", partial);
+        result.insert("cancelled", job->error() == KJob::KilledJobError || job->error() == KIO::ERR_USER_CANCELED);
+        if (partial)
+            result.insert("error", mirivueIncompleteTransferMessage());
+        else if (job->error() == KIO::ERR_USER_CANCELED)
             result.insert("error", "Transfert annulé.");
         else if (job->error())
             // For KIO jobs errorText() is only the error argument (often a
@@ -315,13 +373,13 @@ private:
         const bool destinationless = trashing || command == "restore" || command == "delete";
         const QUrl destination = trashing ? QUrl(QStringLiteral("trash:/")) : url(request.value("destination"));
         if (id.isEmpty() || jobs.contains(id) || (!destinationless && (!destination.isValid() || destination.scheme().isEmpty()))) {
-            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"error", "Requête KIO invalide."}});
+            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"started", false}, {"error", "Requête KIO invalide."}});
             return;
         }
 
         // A read-only mount cannot be made writable by a KIO authorization prompt.
         if (!destinationless && onReadOnlyFilesystem(destination)) {
-            write({{"event", "complete"}, {"id", id}, {"ok", false},
+            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"started", false},
                    {"error", "Le système de fichiers de destination est en lecture seule."}});
             return;
         }
@@ -336,7 +394,7 @@ private:
         }
 
         if (command != "copy" && command != "move" && command != "copyas" && command != "moveas" && command != "link" && command != "trash" && command != "restore" && command != "delete") {
-            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"error", "Commande KIO inconnue."}});
+            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"started", false}, {"error", "Commande KIO inconnue."}});
             return;
         }
         QList<QUrl> sources;
@@ -350,15 +408,21 @@ private:
         }
         // All or nothing: never operate on a silently reduced selection.
         if (invalidSource) {
-            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"error", "Requête KIO invalide : une source n'est pas une URL complète."}});
+            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"started", false}, {"error", "Requête KIO invalide : une source n'est pas une URL complète."}});
             return;
         }
         if (sources.isEmpty()) {
-            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"error", "Aucune source KIO valide."}});
+            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"started", false}, {"error", "Aucune source KIO valide."}});
             return;
         }
         if ((command == "copyas" || command == "moveas") && sources.size() != 1) {
-            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"error", "Un seul élément est attendu pour ce nom de destination."}});
+            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"started", false}, {"error", "Un seul élément est attendu pour ce nom de destination."}});
+            return;
+        }
+        if ((command == "move" || command == "moveas")
+            && !mirivueCanMoveOnSameVolume(sources, destination, command == "moveas")) {
+            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"started", false},
+                   {"requires_copy", true}, {"error", mirivueCopyRequiredMessage()}});
             return;
         }
         KJob *job = nullptr;
@@ -378,9 +442,9 @@ private:
             job = KIO::move(sources, destination);
         else
             job = KIO::copy(sources, destination);
-        // KIO owns conflict handling; attach its normal Plasma UI delegate so
-        // name collisions can present the native merge/replace/skip choices.
-        job->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, nullptr));
+        // Keep the native KDE conflict dialog but fail closed on replacement:
+        // KIO can discard the prior destination after mid-copy disk exhaustion.
+        job->setUiDelegate(new MirivueSafeTransferDelegate);
         jobs.insert(id, job);
         if (command == "copy" || command == "copyas")
             undo->recordCopyJob(static_cast<KIO::CopyJob *>(job));
@@ -415,6 +479,14 @@ private:
                 write({{"event", "complete"}, {"id", id}, {"ok", false}, {"error", redo ? "Aucune opération KIO ne peut être rétablie." : "Aucune opération KIO ne peut être annulée."}});
                 return;
             }
+            if (!historyRequestId.isEmpty() || !jobs.isEmpty()) {
+                write({{"event", "complete"}, {"id", id}, {"ok", false}, {"error", "Une opération de fichiers est déjà en cours."}});
+                return;
+            }
+            historyRedo = redo;
+            historyRecorded = false;
+            historyUi->error.clear();
+            historyUi->cancelled = false;
             historyRequestId = id;
             redo ? undo->redo() : undo->undo();
         } else if (command == "shutdown") {

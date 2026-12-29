@@ -4581,7 +4581,9 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
             for entry in entries:
                 name = str(entry.get('name') or '')
                 if not safe_archive_entry_name(name):
-                    continue
+                    QMessageBox.warning(self, tr('Extraction impossible'),
+                                        tr('L’archive contient un nom non pris en charge ; elle a été conservée.'))
+                    return
                 url = str(entry.get('url') or '')
                 if not url:
                     child = QUrl(source)
@@ -5815,8 +5817,12 @@ def main():
             QTimer.singleShot(0, lambda: window.open_external_locations(requests[2:], activate_first=False, split=True, startup=True))
     elif len(requests) > 1:
         QTimer.singleShot(0, lambda: window.open_external_locations(requests[1:], activate_first=False, startup=True))
-    if previous_unclean:
-        QTimer.singleShot(350, window.show_previous_unclean_shutdown)
-    else:
-        QTimer.singleShot(350, window.show_first_use_help)
+    def startup_notice():
+        if window.restore_unconfirmed_transfers():
+            return  # the specific data-integrity warning takes priority
+        if previous_unclean:
+            window.show_previous_unclean_shutdown()
+        else:
+            window.show_first_use_help()
+    QTimer.singleShot(350, startup_notice)
     sys.exit(app.exec())
