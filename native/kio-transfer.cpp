@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QUrl>
 #include "safe-transfer-ui.h"
+#include "safe-move-volume.h"
 #include <KIO/CopyJob>
 #include <KIO/MkdirJob>
 
@@ -69,6 +70,13 @@ int main(int argc, char **argv)
         output.insert("ok", false);
         output.insert("error", QStringLiteral("Requête KIO invalide : une source ou la destination n'est pas une URL complète."));
         fprintf(stdout, "%s\n", QJsonDocument(output).toJson(QJsonDocument::Compact).constData());
+        fflush(stdout);
+        return 2;
+    }
+    if (moving && !mirivueCanMoveOnSameVolume(sources, destination, false)) {
+        const QJsonObject result{{"ok", false}, {"started", false}, {"requires_copy", true},
+                                 {"error", mirivueCopyRequiredMessage()}};
+        fprintf(stdout, "%s\n", QJsonDocument(result).toJson(QJsonDocument::Compact).constData());
         fflush(stdout);
         return 2;
     }
