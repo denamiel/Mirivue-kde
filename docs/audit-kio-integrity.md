@@ -49,6 +49,10 @@ sont traités prudemment. La copie a son propre historique natif, sans
 confirmation trompeuse de déplacement. Vérifier la copie avant toute
 suppression manuelle ; il ne s'agit pas d'un instantané de fichiers ouverts.
 
+Les volumes NTFS3 et NTFS-3G locaux sont acceptés si le montage est établi ;
+les montages FUSE génériques et les périphériques non vérifiables restent
+traités comme indéterminés.
+
 La comparaison utilise les identifiants de montage et de périphérique,
 y compris pour les montages bind et les liens symboliques. Elle ne constitue
 pas une transaction sur le système de montage : éviter de démonter/remonter
