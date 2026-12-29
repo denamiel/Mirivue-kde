@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Mirivue contributors
 // SPDX-License-Identifier: MIT
 // Public KIO API adapter, running in Mirivue's GUI process (also on Wayland).
+#include "clipboard-safe-put.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QJsonArray>
@@ -21,6 +22,7 @@ class ClipboardOperation final : public QObject {
 public:
     explicit ClipboardOperation() : QObject(qApp) {}
     QPointer<KJob> job;
+    QPointer<MirivueClipboard::SafePut> raw;
     QJsonArray items;
     bool done = false, ok = false, cancelled = false, historyRecorded = false;
     QString error;
@@ -83,21 +85,19 @@ extern "C" void *mirivue_clipboard_start(void *window, const char *destination, 
         delete operation;
         return nullptr;
     }
-    // Exactly the public API used by Dolphin; no helper process reads or
-    // replaces the user's clipboard and no Python writer encodes the file.
-    auto *job = KIO::paste(mime, target);
-    operation->job = job;
-    KJobWidgets::setWindow(job, static_cast<QWidget *>(window));
-    QObject::connect(job, &KIO::PasteJob::itemCreated, operation, [operation](const QUrl &url) {
-        operation->items.append(url.toString());
-    });
-    QObject::connect(job, &KJob::result, operation, [operation](KJob *finished) {
-        operation->ok = !finished->error();
-        operation->cancelled = finished->error() == KIO::ERR_USER_CANCELED;
-        operation->error = finished->error() ? finished->errorString() : QString();
-        // The native FileUndoManager must finish recording the subjob first.
-        QTimer::singleShot(0, operation, [operation] { operation->done = true; });
-    });
+    // PasteJob always grants KIO::Overwrite after its filename check. An
+    // external file created during the Put can be silently replaced. Keep
+    // clipboard data local and use native storedPut plus atomic no-replace.
+    auto *raw = new MirivueClipboard::SafePut(static_cast<QWidget *>(window), target,
+        [operation](bool ok, bool cancelled, const QString &error, const QUrl &item) {
+            operation->ok = ok;
+            operation->cancelled = cancelled;
+            operation->error = error;
+            if (ok) operation->items.append(item.toString());
+            operation->done = true;
+        }, operation);
+    operation->raw = raw;
+    raw->start();
     return operation;
 }
 
@@ -117,7 +117,8 @@ extern "C" const char *mirivue_clipboard_status(void *pointer)
 extern "C" void mirivue_clipboard_cancel(void *pointer)
 {
     auto *operation = static_cast<ClipboardOperation *>(pointer);
-    if (operation->job) operation->job->kill(KJob::EmitResult);
+    if (operation->raw) operation->raw->cancel();
+    else if (operation->job) operation->job->kill(KJob::EmitResult);
 }
 extern "C" void mirivue_clipboard_release(void *pointer)
 {

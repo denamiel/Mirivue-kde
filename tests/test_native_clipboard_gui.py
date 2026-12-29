@@ -85,10 +85,15 @@ class TestNativeClipboardGui(parity.unittest.TestCase):
                 state['named'] = True
             elif conflict == 'cancel':
                 modal.reject()
-            else:
+            elif conflict == 'rename':
+                edits = modal.findChildren(QLineEdit)
+                if edits:
+                    edits[0].setText('existing-keep.txt')
                 button = next((b for b in modal.findChildren(QAbstractButton)
-                               if 'overwrite' in b.text().replace('&','').lower()), None)
+                               if b.text().replace('&','').lower() == 'rename'), None)
                 if button: button.click()
+            else:
+                modal.reject()
         timer.timeout.connect(answer)
         timer.start(20)
         self.addCleanup(timer.stop)
@@ -130,12 +135,24 @@ class TestNativeClipboardGui(parity.unittest.TestCase):
         self.paste('existing.txt')
         self.assertEqual(target.read_bytes(), b'keep')
 
-    def test_explicit_overwrite_uses_native_confirmation(self):
+    def test_native_keep_both_preserves_existing_bytes_and_undo(self):
         target = self.folders[0]/'existing.txt'
         target.write_bytes(b'old')
         self.text('new')
-        self.paste('existing.txt', conflict='overwrite')
-        self.assertEqual(target.read_text(), 'new')
+        self.paste('existing.txt', conflict='rename')
+        renamed = self.folders[0]/'existing-keep.txt'
+        self.assertEqual(target.read_bytes(), b'old')
+        self.assertEqual(renamed.read_bytes(), b'new')
+        self.assertEqual(self.window.file_undo_history()[-1][0], 'main-kio')
+        self.window.undo_remote_transfer()
+        self.wait_for(lambda: self.window._native_history_operation is None)
+        self.assertFalse(renamed.exists())
+        self.assertEqual(target.read_bytes(), b'old')
+        self.window.redo_kio_operation()
+        self.wait_for(lambda: self.window._native_history_operation is None)
+        self.assertEqual(renamed.read_bytes(), b'new')
+        self.assertEqual(target.read_bytes(), b'old')
+        self.assertFalse(any(path.name.startswith('.mirivue-presse-papiers-') for path in self.folders[0].iterdir()))
 
     def test_native_drop_notification_does_not_duplicate_a_previous_command(self):
         self.text('single history record')

@@ -3,6 +3,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QUrl>
+#include "safe-transfer-ui.h"
+#include "safe-move-volume.h"
 #include <KIO/CopyJob>
 #include <KIO/MkdirJob>
 
@@ -71,6 +73,13 @@ int main(int argc, char **argv)
         fflush(stdout);
         return 2;
     }
+    if (moving && !mirivueCanMoveOnSameVolume(sources, destination, false)) {
+        const QJsonObject result{{"ok", false}, {"started", false}, {"requires_copy", true},
+                                 {"error", mirivueCopyRequiredMessage()}};
+        fprintf(stdout, "%s\n", QJsonDocument(result).toJson(QJsonDocument::Compact).constData());
+        fflush(stdout);
+        return 2;
+    }
     KIO::CopyJob *job = nullptr;
     if (trashing)
         job = KIO::trash(sources);
@@ -80,12 +89,19 @@ int main(int argc, char **argv)
         job = KIO::move(sources, destination);
     else
         job = KIO::copy(sources, destination);
+    if (!trashing)
+        job->setUiDelegate(new MirivueSafeTransferDelegate);
     ProgressRelay relay;
     QObject::connect(job, SIGNAL(percentChanged(KJob*,ulong)), &relay, SLOT(progress(KJob*,ulong)));
     QObject::connect(job, &KJob::result, [&app, job](KJob *) {
         QJsonObject result;
-        result.insert("ok", !job->error());
-        if (job->error())
+        const bool partial = mirivueTransferPartial(job);
+        result.insert("ok", !job->error() && !partial);
+        result.insert("partial", partial);
+        result.insert("cancelled", job->error() == KJob::KilledJobError || job->error() == KIO::ERR_USER_CANCELED);
+        if (partial)
+            result.insert("error", mirivueIncompleteTransferMessage());
+        else if (job->error())
             result.insert("error", job->errorText());
         fprintf(stdout, "%s\n", QJsonDocument(result).toJson(QJsonDocument::Compact).constData());
         fflush(stdout);

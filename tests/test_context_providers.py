@@ -6,9 +6,12 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, QTimer
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 from mirivue.context_menu_settings import ContextMenuMixin, mark_entry, setting_key, entry_enabled
 import test_ergonomics_gui as ergonomics
@@ -151,11 +154,26 @@ class TestActualContextComposition(unittest.TestCase):
     def test_one_file_can_move_to_a_new_folder_through_the_undo_service(self):
         row=ergonomics.TestErgonomicsGui.choose(self,'document.txt','other')
         self.window.folder=self.root
+        self.window.capture_pane()
         menu=self.window.file_context_menu(row)
         group=next(a.menu() for a in menu.actions() if a.property('_mirivue_context_id')=='organize')
         action=next(a for a in group.actions() if a.property('_mirivue_context_id')=='move_to_new_folder')
-        with patch('mirivue.movement.QInputDialog.getText',return_value=('Nouveau dossier',True)), patch('mirivue.movement.services.create_directory',return_value=(True,'')) as create, patch.object(self.window,'record_kio_history') as record, patch.object(self.window,'move_entries') as move:
+        released = threading.Event()
+        gui_thread = threading.get_ident()
+        observations = []
+        def slow_directory(parent, name, require_undo=False):
+            # The GUI event loop must remain active while KIO waits. Before
+            # this fix the call blocked the GUI and the QTimer could not fire.
+            observations.append((threading.get_ident() != gui_thread, released.wait(2)))
+            return True, ''
+        QTimer.singleShot(100, released.set)
+        with patch('mirivue.movement.QInputDialog.getText',return_value=('Nouveau dossier',True)), patch('mirivue.movement.services.create_directory',side_effect=slow_directory) as create, patch.object(self.window,'record_kio_history') as record, patch.object(self.window,'move_entries') as move:
             action.trigger()
+            end = time.monotonic() + 5
+            while self.window.directory_batch_active() and time.monotonic() < end:
+                QTest.qWait(20)
+            self.assertFalse(self.window.directory_batch_active())
+            self.assertEqual(observations, [(True, True)])
             create.assert_called_once_with(self.root,'Nouveau dossier',require_undo=True)
             record.assert_called_once()
             move.assert_called_once_with([row.path],self.root/'Nouveau dossier',confirmed=True)
