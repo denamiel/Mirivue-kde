@@ -1,0 +1,104 @@
+name: Paquet Kubuntu 26.04 de Mirivue KDE 1.2.1
+on:
+  push:
+    branches: [codex/publication-kde-1-2-1-stable]
+    paths: [.github/workflows/publish-kubuntu-kde-121.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    container: ubuntu:26.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 578411c18041753292934e17ce7134288d0ad093
+          persist-credentials: false
+      - name: Construire puis installer le paquet exact
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends git build-essential devscripts equivs ca-certificates
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)" = 578411c18041753292934e17ce7134288d0ad093
+          mk-build-deps --install --remove --tool 'apt-get -y --no-install-recommends' debian/control
+          dpkg-buildpackage --build=binary --no-sign
+          pkg=../mirivue-kde_1.2.1-1_amd64.deb
+          test "$(dpkg-deb -f "$pkg" Version)" = 1.2.1-1
+          test "$(dpkg-deb -f "$pkg" Architecture)" = amd64
+          apt-get install -y "$pkg" xvfb xauth dbus-x11 imagemagick xdotool libgtk-3-bin
+          mkdir -p /tmp/mirivue-validation
+          useradd -m mirivue-validation
+          chown mirivue-validation /tmp/mirivue-validation
+          runuser -u mirivue-validation -- bash -c 'cd "$HOME"; timeout 120 xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- bash "$1/debian/verify-installed.sh"' bash "$GITHUB_WORKSPACE"
+          mkdir -p /tmp/release
+          cp "$pkg" /tmp/release/
+          cd /tmp/release
+          sha256sum mirivue-kde_1.2.1-1_amd64.deb > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kubuntu-kde-121
+          path: /tmp/release/
+          if-no-files-found: error
+  qualification:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - name: Attendre les validations complètes de main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json,subprocess,time
+          sha='578411c18041753292934e17ce7134288d0ad093'
+          ids=[52449014183,52449014221,52449014266]
+          for _ in range(125):
+              runs=[json.loads(subprocess.check_output(['gh','api','repos/denamiel/Mirivue-kde/actions/runs/'+str(i)])) for i in ids]
+              for run in runs:
+                  assert run['head_sha']==sha and run['event']=='push' and run['head_branch']=='main'
+                  if run['status']=='completed': assert run['conclusion']=='success',run['name']
+              if all(r['status']=='completed' for r in runs): break
+              time.sleep(20)
+          else: raise TimeoutError('Qualifications du commit principal en attente')
+          print('Tous les contrôles du commit exact sont réussis.')
+          PY
+  release:
+    needs: [package,qualification]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    environment: publication-arch
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: kubuntu-kde-121
+          path: dist
+      - name: Publier le paquet qualifié
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -c SHA256SUMS
+          test "$(ls -1 | wc -l)" = 2
+          sha=578411c18041753292934e17ce7134288d0ad093
+          repo=denamiel/Mirivue-kde
+          tag=kubuntu-26.04-deb-v1.2.1-1
+          test "$(gh api "repos/$repo/branches/main" --jq .commit.sha)" = "$sha"
+          if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+            echo 'La publication existe déjà : aucune substitution.' >&2
+            exit 1
+          fi
+          gh release create "$tag" --repo "$repo" --target "$sha" --draft --title "Mirivue KDE 1.2.1 pour Kubuntu 26.04 (amd64)" --notes 'Paquet KDE natif pour Kubuntu 26.04 x86-64. Debian 13 fournit une version de KIO trop ancienne. Installer avec sudo apt install ./mirivue-kde_1.2.1-1_amd64.deb. Qualifications du commit : https://github.com/denamiel/Mirivue-kde/actions/runs/52449014221. Les déplacements NTFS-3G/FUSE et entre volumes proposent une copie explicite avec original conservé.'
+          gh release upload "$tag" --repo "$repo" mirivue-kde_1.2.1-1_amd64.deb SHA256SUMS
+          verify=$(mktemp -d)
+          gh release download "$tag" --repo "$repo" --dir "$verify"
+          (cd "$verify"; sha256sum -c SHA256SUMS)
+          cmp SHA256SUMS "$verify/SHA256SUMS"
+          test "$(gh release view "$tag" --repo "$repo" --json targetCommitish --jq .targetCommitish)" = "$sha"
+          gh release edit "$tag" --repo "$repo" --draft=false --latest=false
