@@ -49,7 +49,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dnf -y install dnf5-plugins xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon curl
+          dnf -y install dnf5-plugins xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon curl diffutils
           dnf -y copr enable pdenams/Mirivue-kde-testing
           repo=copr:copr.fedorainfracloud.org:pdenams:Mirivue-kde-testing
           found=0
