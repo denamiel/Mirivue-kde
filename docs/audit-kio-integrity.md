@@ -36,3 +36,23 @@ sa réactivation. Les candidats ne constituent pas une publication.
 - Reproduction indépendante du conflit ignoré : [Fedora 45 / KIO 6.33](https://github.com/denamiel/Mirivue-kde/actions/runs/52408399013/job/162114049645). `native_ok=1` pour le fichier et le dossier ignorés, alors que seule la copie ordinaire est effective. Le résultat exporté doit être partiel ; l’historique natif de la sous-opération réussie reste valide. Aucun compte d’éléments ignorés n’est inventé après « Ignorer tout ». Les extractions partielles ou non confirmées n’autorisent jamais la mise à la corbeille de l’archive.
 - Un reçu est écarté après un refus explicite avant démarrage, ou après une annulation/ignorance confirmée d’un seul conflit de fichiers réguliers avec les deux identités et les métadonnées des répertoires parents inchangées. Ce contrôle ne dispense jamais du reçu en cas d’arrêt brutal, de dossiers, de mutation, ou de résultat inconnu.
 - Nouveau numéro candidat : 1.2.1 ; ne pas publier avant les qualifications. Le lien Debian/Kubuntu reste celui du dernier paquet réellement publié.
+
+### Protection provisoire des déplacements entre volumes (29 décembre)
+
+Un essai natif indépendant de KIO 6.33 a reproduit la perte d'une
+modification concurrente de la source lors d'un déplacement entre volumes.
+Le garde-fou approuvé conserve la source : un déplacement non reconnu comme
+local sur le même montage est refusé avant écriture ; Mirivue propose alors
+une opération distincte de copie, explicitement confirmée, sans effacement
+automatique de l'original. Les chemins distants et les montages indéterminés
+sont traités prudemment. La copie a son propre historique natif, sans
+confirmation trompeuse de déplacement. Vérifier la copie avant toute
+suppression manuelle ; il ne s'agit pas d'un instantané de fichiers ouverts.
+
+La comparaison utilise les identifiants de montage et de périphérique,
+y compris pour les montages bind et les liens symboliques. Elle ne constitue
+pas une transaction sur le système de montage : éviter de démonter/remonter
+un volume pendant un transfert. Ce garde-fou ne modifie pas KIO lui-même
+ni Dolphin et ne couvre pas les opérations exécutées par un fournisseur
+externe. Les tests de reproduction indépendants du KIO non protégé restent
+distincts des essais de la nouvelle politique.

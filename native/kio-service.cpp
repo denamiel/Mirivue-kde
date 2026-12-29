@@ -11,6 +11,7 @@
 #include <QTimer>
 
 #include "safe-transfer-ui.h"
+#include "safe-move-volume.h"
 #include <KIO/CopyJob>
 #include <KIO/Job>
 #include <KIO/Global>
@@ -416,6 +417,12 @@ private:
         }
         if ((command == "copyas" || command == "moveas") && sources.size() != 1) {
             write({{"event", "complete"}, {"id", id}, {"ok", false}, {"started", false}, {"error", "Un seul élément est attendu pour ce nom de destination."}});
+            return;
+        }
+        if ((command == "move" || command == "moveas")
+            && !mirivueCanMoveOnSameVolume(sources, destination, command == "moveas")) {
+            write({{"event", "complete"}, {"id", id}, {"ok", false}, {"started", false},
+                   {"requires_copy", true}, {"error", mirivueCopyRequiredMessage()}});
             return;
         }
         KJob *job = nullptr;

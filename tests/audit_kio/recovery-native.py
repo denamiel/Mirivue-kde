@@ -25,8 +25,8 @@ from mirivue.movement import KioTransferWorker
 app = QCoreApplication([])
 native = services.tool_path
 services.tool_path = lambda name: sys.argv[1] if name == 'mirivue-kio-service' else native(name)
-worker = KioTransferWorker([Path(sys.argv[2]).as_uri()], Path(sys.argv[3]).as_uri(), operation='moveas')
-worker.completed.connect(lambda ok, error: print('COMPLETE', ok, error, flush=True))
+worker = KioTransferWorker([Path(sys.argv[2]).as_uri()], Path(sys.argv[3]).as_uri(), operation=sys.argv[4])
+worker.completed.connect(lambda ok, error: print('COMPLETE', ok, error, 'REQUIRES_COPY', worker.requires_copy, flush=True))
 worker.run()
 services.shutdown_kio_service()
 """
@@ -68,7 +68,15 @@ with tempfile.TemporaryDirectory(prefix='mirivue-recovery-src-', dir='/dev/shm')
         for _ in range(size // len(block)):
             f.write(block)
     env = dict(os.environ, XDG_STATE_HOME=str(state), QT_QPA_PLATFORM='offscreen')
-    proc = subprocess.Popen(['dbus-run-session', '--', sys.executable, '-c', child_script, service, str(src), str(dst)],
+    # The protected move must not start; the user may request a separate copy.
+    result = subprocess.run(['dbus-run-session', '--', sys.executable, '-c', child_script, service,
+                             str(src), str(dst), 'moveas'], capture_output=True, text=True, env=env, timeout=20)
+    print(result.stdout, result.stderr, flush=True)
+    assert result.returncode == 0 and 'COMPLETE False' in result.stdout and 'REQUIRES_COPY True' in result.stdout
+    assert src.exists() and not dst.exists()
+    assert not TransferRecoveryJournal(state / 'mirivue' / 'unconfirmed-local-transfers').recover()
+    print('REAL_CROSS_VOLUME_MOVE_NOT_STARTED', flush=True)
+    proc = subprocess.Popen(['dbus-run-session', '--', sys.executable, '-c', child_script, service, str(src), str(dst), 'copyas'],
                             start_new_session=True, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     captured = False
     try:
@@ -106,10 +114,47 @@ with tempfile.TemporaryDirectory(prefix='mirivue-recovery-src-', dir='/dev/shm')
     # A separate successful real operation must leave no warning.
     journal.discard(before[0]['id'])
     dst.unlink()  # only this disposable test fixture, never application code
-    result = subprocess.run(['dbus-run-session', '--', sys.executable, '-c', child_script, service, str(src), str(dst)],
+    result = subprocess.run(['dbus-run-session', '--', sys.executable, '-c', child_script, service, str(src), str(dst), 'copyas'],
                             capture_output=True, text=True, env=env, timeout=20)
     print(result.stdout, result.stderr, flush=True)
     assert result.returncode == 0 and 'COMPLETE True' in result.stdout
-    assert not src.exists() and hashlib.sha256(dst.read_bytes()).hexdigest() == expected
+    assert src.exists() and hashlib.sha256(src.read_bytes()).hexdigest() == expected
+    assert hashlib.sha256(dst.read_bytes()).hexdigest() == expected
     assert journal.recover() == []
-    print('REAL_CONFIRMED_MOVE_NO_RECEIPT_OK', flush=True)
+    print('REAL_CONFIRMED_COPY_NO_RECEIPT_OK', flush=True)
+
+    # A writer can change a region already copied. The protected operation is
+    # a copy, so such changes must remain accessible at the source, whatever
+    # the subsequent KIO copy result. Do not claim a consistent snapshot.
+    dst.unlink()
+    replacement = b'changed-source-prefix' * 4096
+    proc = subprocess.Popen(['dbus-run-session', '--', sys.executable, '-c', child_script, service,
+                             str(src), str(dst), 'copyas'], start_new_session=True, env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    injected = False
+    try:
+        until = time.monotonic() + 15
+        while proc.poll() is None and time.monotonic() < until:
+            if dst.exists() and 262144 <= dst.stat().st_size < size:
+                os.killpg(proc.pid, signal.SIGSTOP)
+                time.sleep(.025)
+                if dst.stat().st_size < size:
+                    with src.open('r+b') as f:
+                        f.write(replacement)
+                        f.flush()
+                        os.fsync(f.fileno())
+                    injected = True
+                os.killpg(proc.pid, signal.SIGCONT)
+                break
+        stdout, stderr = proc.communicate(timeout=20)
+        print(stdout.decode(errors='replace'), stderr.decode(errors='replace'), flush=True)
+    finally:
+        if proc.poll() is None:
+            try: os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError: pass
+        proc.wait(timeout=10)
+    assert injected, 'failed to inject the concurrent write during the native copy'
+    assert src.exists()
+    with src.open('rb') as f:
+        assert f.read(len(replacement)) == replacement
+    print('REAL_ACTIVE_SOURCE_MODIFICATION_PRESERVED', flush=True)

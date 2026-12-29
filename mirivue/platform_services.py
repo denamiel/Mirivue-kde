@@ -481,6 +481,8 @@ class PlatformServices:
                             if outcome is not None:
                                 if complete.get('started') is False:
                                     outcome['started'] = False
+                                    if complete.get('requires_copy') is True:
+                                        outcome['requires_copy'] = True
                                 if isinstance(complete.get('partial'), bool):
                                     outcome['partial'] = complete['partial']
                                 if complete.get('cancelled') is True:
@@ -672,6 +674,10 @@ class PlatformServices:
                         progress(int(item['progress']))
                 else:
                     payload = item
+            if outcome is not None and payload.get('started') is False:
+                outcome['started'] = False
+                if payload.get('requires_copy') is True:
+                    outcome['requires_copy'] = True
             if outcome is not None and isinstance(payload.get('partial'), bool):
                 outcome['partial'] = payload['partial']
             if outcome is not None and payload.get('cancelled') is True:

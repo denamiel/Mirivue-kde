@@ -70,6 +70,7 @@ class KioTransferWorker(QThread):
         self.cancelled = False
         self.partial_move = False
         self.partial_transfer = False
+        self.requires_copy = False
         self.recovery_id = None
         self.recovery_uncertain = False
 
@@ -95,6 +96,8 @@ class KioTransferWorker(QThread):
         try:
             outcome = {}
             ok, error = services.transfer_kio(self.sources, self.destination, self.move, self.progress.emit, lambda: self.cancelled, operation=self.operation, outcome=outcome)
+            self.requires_copy = (outcome.get('started') is False and outcome.get('requires_copy') is True
+                                  and self.operation in ('move', 'moveas'))
             self.partial_transfer = outcome.get('partial') is True
             if self.partial_transfer:
                 ok = False
@@ -574,7 +577,7 @@ class MovementMixin(BackgroundTransfers):
         except OSError:
             return False
 
-    def start_kio_transfer(self, sources, destination, move=False, clipboard_guard=None, operation=None, on_success=None, before_refresh=None):
+    def start_kio_transfer(self, sources, destination, move=False, clipboard_guard=None, operation=None, on_success=None, before_refresh=None, on_copy_required=None):
         """Run a native KIO job and refresh the affected pane listings."""
         label, failure, success = transfer_labels(operation or ('move' if move else 'copy'))
         if not services.tool_path(tr('mirivue-kio-service')):
@@ -597,6 +600,33 @@ class MovementMixin(BackgroundTransfers):
             recovery_id = getattr(worker, 'recovery_id', None)
             if recovery_id:
                 job['recovery_id'] = recovery_id
+            if not ok and getattr(worker, 'requires_copy', False) and not worker.cancelled:
+                self.finish_kio_transfer(job, False, tr('Déplacement non démarré.'), True)
+                # A native guard rejected the operation before any write.
+                # A copy is a distinct, expressly authorised job: never run
+                # the move completion callbacks or consume the cut clipboard.
+                if worker.operation == 'moveas' and before_refresh is not None:
+                    self.show_activity_message(tr('Renommage non démarré : le même volume n’a pas pu être établi.'), 15000)
+                    return
+                copy_operation = 'copyas' if worker.operation == 'moveas' else 'copy'
+                def offer_copy():
+                    if self.transfer_quitting:
+                        return
+                    box = QMessageBox(QMessageBox.Icon.Warning, tr('Copie avec source conservée'),
+                                      tr('Le même volume n’a pas pu être établi. Pour éviter une perte de données, Mirivue peut copier les éléments sans supprimer les originaux. Vérifiez la copie avant toute suppression manuelle.'),
+                                      QMessageBox.StandardButton.Cancel, self)
+                    copy_button = box.addButton(tr('Copier sans supprimer'), QMessageBox.ButtonRole.AcceptRole)
+                    box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+                    box.exec()
+                    if box.clickedButton() is copy_button:
+                        if on_copy_required is not None:
+                            on_copy_required()
+                        else:
+                            self.start_kio_transfer(sources, destination, move=False,
+                                                    operation=copy_operation)
+                # Allow the prior worker to unwind before starting a new one.
+                QTimer.singleShot(0, offer_copy)
+                return
             if getattr(worker, 'partial_transfer', False):
                 message = (tr('Extraction incomplète : des éléments ont été ignorés. L’archive est conservée.')
                            if worker.operation == 'extract' else tr('Transfert incomplet : des éléments ont été ignorés.'))
@@ -680,17 +710,20 @@ class MovementMixin(BackgroundTransfers):
             QMessageBox.information(self, tr('Transfert en cours'), tr('Un élément est déjà réservé par un transfert.'))
             return None
 
-        def next_transfer(index):
+        def next_transfer(index, copying=copy_only):
             if index == len(expanded):
-                if clipboard_guard:
+                if clipboard_guard and not copying:
                     self.clear_cut_clipboard(clipboard_guard)
                 return
             source, target = expanded[index]
             return self.start_kio_transfer(
                 [QUrl.fromLocalFile(str(source)).toString()],
                 QUrl.fromLocalFile(str(target)).toString(),
-                move=not copy_only, operation='copyas' if copy_only else 'moveas',
-                on_success=lambda: next_transfer(index + 1),
+                move=not copying, operation='copyas' if copying else 'moveas',
+                on_success=lambda: next_transfer(index + 1, copying),
+                # If a later explicitly named target is on another volume,
+                # finish the remaining batch as copies, not as moves.
+                on_copy_required=lambda: next_transfer(index, True),
             )
 
         return next_transfer(0)

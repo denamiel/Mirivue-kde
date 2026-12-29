@@ -6,6 +6,12 @@
 // Earlier original Mirivue portions remain available under their MIT grant.
 #include "location-url.h"
 #include "safe-transfer-ui.h"
+#include "safe-move-volume.h"
+#include <QMessageBox>
+#include <QPushButton>
+#include <KIO/FileUndoManager>
+#include <KIO/CopyJob>
+#include <KUrlMimeData>
 #include <QApplication>
 #include <QAction>
 #include <QDropEvent>
@@ -64,6 +70,69 @@
 // Keep the view in the same Qt process as PySide. A separate window cannot
 // be embedded reliably under Wayland. The Python callbacks are invoked on
 // the GUI thread and remain owned by the Python-side adapter.
+// Preserve the native drop chooser on a proven common volume. For every
+// other location, an explicit copy/link is the only non-destructive choice.
+// Report CopyAction to an external drag source: accepting MoveAction can
+// authorise that source to delete its data independently of this process.
+static KJob *mirivueDropWithVolumeGuard(QDropEvent *event, const QUrl &destination, QWidget *window)
+{
+    const auto sources = KUrlMimeData::urlsFromMimeData(event->mimeData(), KUrlMimeData::PreferLocalUrls);
+    if (destination.scheme() == QStringLiteral("trash")
+        || mirivueCanMoveOnSameVolume(sources, destination, false)) {
+        if (destination.scheme() != QStringLiteral("trash")
+            && !(event->possibleActions() & (Qt::CopyAction | Qt::LinkAction))
+            && !event->mimeData()->hasFormat(QStringLiteral("application/x-mirivue-files"))) {
+            event->ignore();
+            return nullptr;
+        }
+        event->acceptProposedAction();
+        auto *job = KIO::drop(event, destination);
+        if (destination.scheme() != QStringLiteral("trash")
+            && (event->possibleActions() & Qt::CopyAction)
+            && !event->mimeData()->hasFormat(QStringLiteral("application/x-mirivue-files"))) {
+            event->setDropAction(Qt::CopyAction);
+            event->accept();
+        }
+        mirivueProtectDropJob(job, window);
+        KJobWidgets::setWindow(job, window);
+        return job;
+    }
+    const auto possible = event->possibleActions();
+    const auto modifiers = event->modifiers();
+    const bool linkRequested = (modifiers & Qt::ControlModifier) && (modifiers & Qt::ShiftModifier);
+    if (linkRequested && (possible & Qt::LinkAction)) {
+        event->setDropAction(Qt::LinkAction);
+        event->accept();
+        auto *job = KIO::link(sources, destination);
+        job->setUiDelegate(new MirivueSafeTransferDelegate(window));
+        KIO::FileUndoManager::self()->recordJob(KIO::FileUndoManager::Link, sources, destination, job);
+        KJobWidgets::setWindow(job, window);
+        return job;
+    }
+    if (!(possible & Qt::CopyAction)) {
+        event->ignore();
+        QMessageBox::information(window, QStringLiteral("Copie nécessaire"), mirivueCopyRequiredMessage());
+        return nullptr;
+    }
+    QMessageBox choice(QMessageBox::Warning, QStringLiteral("Copie avec source conservée"),
+                       QStringLiteral("Le même volume n’a pas pu être établi. Copier les éléments sans supprimer les originaux ? Vérifiez la copie avant toute suppression manuelle."),
+                       QMessageBox::Cancel, window);
+    auto *copy = choice.addButton(QStringLiteral("Copier sans supprimer"), QMessageBox::AcceptRole);
+    choice.setDefaultButton(QMessageBox::Cancel);
+    choice.exec();
+    if (choice.clickedButton() != copy) {
+        event->ignore();
+        return nullptr;
+    }
+    event->setDropAction(Qt::CopyAction);
+    event->accept();
+    auto *job = KIO::copy(sources, destination);
+    job->setUiDelegate(new MirivueSafeTransferDelegate(window));
+    KIO::FileUndoManager::self()->recordCopyJob(job);
+    KJobWidgets::setWindow(job, window);
+    return job;
+}
+
 using PlaceCallback = void (*)(const char *);
 using TrashHasItemsCallback = int (*)();
 
@@ -399,10 +468,9 @@ void *mirivue_places_create(void *parent, PlaceCallback activated, PlaceCallback
                          }
                          // KDE owns the Move/Copy/Link choice, undo recording,
                          // conflicts, and the Plasma progress notification.
-                         event->acceptProposedAction();
-                         auto *job = KIO::drop(event, destination);
-                         mirivueProtectDropJob(job, dropWidget ? dropWidget : view);
-                         KJobWidgets::setWindow(job, dropWidget ? dropWidget : view);
+                         auto *job = mirivueDropWithVolumeGuard(event, destination, dropWidget ? dropWidget : view);
+                         if (!job)
+                             return;
                          QObject::connect(job, &KJob::result, view,
                                           [dropped, errorReported](KJob *finished) {
                                               if (finished->error()) {
@@ -476,10 +544,9 @@ void *mirivue_navigator_create(void *parent, void *places, const char *initial,
                                  errorReported("Pour déposer un contenu brut, utilise Coller dans le dossier (publication protégée).");
                              return;
                          }
-                         event->acceptProposedAction();
-                         auto *job = KIO::drop(event, destination);
-                         mirivueProtectDropJob(job, navigator->dropWidget() ? navigator->dropWidget() : navigator);
-                         KJobWidgets::setWindow(job, navigator->dropWidget() ? navigator->dropWidget() : navigator);
+                         auto *job = mirivueDropWithVolumeGuard(event, destination, navigator->dropWidget() ? navigator->dropWidget() : navigator);
+                         if (!job)
+                             return;
                          QObject::connect(job, &KJob::result, navigator,
                                           [dropCompleted, errorReported](KJob *finished) {
                                               if (finished->error()) {

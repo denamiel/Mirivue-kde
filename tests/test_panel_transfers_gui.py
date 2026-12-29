@@ -146,6 +146,52 @@ class TestPanelTransfersGui(unittest.TestCase):
         self.assertEqual(result['state'], 'À vérifier')
         self.assertIn('Extraction incomplète', result['message'])
 
+    def test_cross_volume_move_offer_only_copies_after_explicit_confirmation(self):
+        source_pane, target_pane = self.window.panes
+        self.wait_for(lambda: not self.window.scanning)
+        for choose_copy in (False, True):
+            with self.subTest(choose_copy=choose_copy):
+                source = self.add_file(source_pane)
+                destination = Path(target_pane.folder)
+                target = destination / source.name
+                attempted = []
+                def guarded(sources, destination, move, progress, cancelled, operation=None, outcome=None):
+                    attempted.append(operation)
+                    if operation == 'move':
+                        outcome.update(started=False, requires_copy=True)
+                        return False, 'Copie nécessaire.'
+                    return self.transfer(sources, destination, move, progress, cancelled, operation, outcome)
+                def choose():
+                    dialog = self.app.activeModalWidget()
+                    if isinstance(dialog, QMessageBox) and dialog.windowTitle() == 'Copie avec source conservée':
+                        if choose_copy:
+                            next(b for b in dialog.buttons() if b.text() == 'Copier sans supprimer').click()
+                        else:
+                            dialog.button(QMessageBox.Cancel).click()
+                timer = QTimer()
+                timer.timeout.connect(choose)
+                timer.start(10)
+                before = len(self.window.transfer_history)
+                try:
+                    with patch.object(services, 'transfer_kio', side_effect=guarded), \
+                         patch.object(self.window, 'clear_cut_clipboard') as clear, \
+                         patch.object(self.window, 'remember_transfer_selection', wraps=self.window.remember_transfer_selection):
+                        self.window.start_kio_transfer([source.as_uri()], destination.as_uri(),
+                            move=True, clipboard_guard={'cut': True})
+                        self.wait_for(lambda: len(self.window.transfer_history) >= before + (2 if choose_copy else 1)
+                                      and not self.window.pending_transfers())
+                        QTest.qWait(100)
+                        self.drain()
+                        clear.assert_not_called()
+                    self.assertEqual(attempted, ['move', 'copy'] if choose_copy else ['move'])
+                    self.assertTrue(source.exists())
+                    self.assertEqual(target.exists(), choose_copy)
+                    if choose_copy:
+                        self.assertEqual(target.read_bytes(), source.read_bytes())
+                        self.assertEqual(self.window.transfer_history[-1]['operation'], 'copy')
+                finally:
+                    timer.stop()
+
     def select(self, pane, paths):
         self.window.activate_pane(pane)
         pane.table.selectionModel().clearSelection()

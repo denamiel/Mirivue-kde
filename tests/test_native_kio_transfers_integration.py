@@ -131,7 +131,33 @@ class TestNativeKioTransfers(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(list(self.target.iterdir()), [])
 
-    def test_cross_filesystem_late_file_survives_native_move(self):
+    def test_move_symlink_itself_on_same_volume_and_reject_cross_volume_target(self):
+        with tempfile.TemporaryDirectory(prefix='mirivue-mount-link-', dir='/dev/shm') as folder:
+            other = Path(folder)
+            self.assertNotEqual(other.stat().st_dev, self.target.stat().st_dev)
+            file = other / 'external.dat'
+            file.write_bytes(b'original')
+            link = self.source / 'foreign-volume-link'
+            link.symlink_to(file)
+            ok, error = self.request('move', link, self.target)
+            self.assertTrue(ok, error)
+            self.assertFalse(link.is_symlink())
+            self.assertTrue((self.target / link.name).is_symlink())
+            self.assertEqual(file.read_bytes(), b'original')
+
+            dest_link = self.root / 'other-volume'
+            dest_link.symlink_to(other, target_is_directory=True)
+            regular = self.source / '.hidden'
+            outcome = {}
+            ok, error = services._kio_service_request('move', sources=[regular.as_uri()],
+                destination=dest_link.as_uri(), timeout=15, outcome=outcome)
+            self.assertFalse(ok)
+            self.assertTrue(outcome.get('requires_copy'), error)
+            self.assertIs(outcome.get('started'), False)
+            self.assertEqual(regular.read_bytes(), b'hidden')
+            self.assertFalse((other / regular.name).exists())
+
+    def test_cross_filesystem_late_file_survives_explicit_native_copy(self):
         # Destination directory creation means KIO has already enumerated the
         # source tree. Add a child at this boundary while KIO transfers files.
         for n in range(250):
@@ -152,14 +178,13 @@ class TestNativeKioTransfers(unittest.TestCase):
             injector = threading.Thread(target=inject)
             injector.start()
             try:
-                self.request('move', self.source, other)
+                self.request('copy', self.source, other)
             finally:
                 injector.join(11)
             self.assertTrue(injected.is_set(), 'test did not inject a file during the real operation')
-            survivor = late if late.exists() else arrived / late.name
-            self.assertEqual(survivor.read_text(), 'late data must survive')
+            self.assertEqual(late.read_text(), 'late data must survive')
 
-    def test_native_worker_confirmed_cross_volume_move_clears_receipt(self):
+    def test_native_worker_cross_volume_guard_and_confirmed_copy_clear_receipt(self):
         from unittest.mock import patch
         from mirivue.movement import KioTransferWorker
         from mirivue.transfer_recovery import TransferRecoveryJournal
@@ -172,10 +197,22 @@ class TestNativeKioTransfers(unittest.TestCase):
                 results = []
                 worker.completed.connect(lambda ok, error: results.append((ok, error)))
                 worker.run()
-                self.assertEqual(results, [(True, '')])
+                self.assertEqual(len(results), 1)
+                self.assertFalse(results[0][0])
+                self.assertTrue(worker.requires_copy)
                 self.assertIsNone(worker.recovery_id)
                 self.assertEqual(TransferRecoveryJournal().recover(), [])
-            self.assertFalse(self.source.exists())
+                self.assertTrue(self.source.exists())
+                self.assertFalse((other / 'source').exists())
+                copy = KioTransferWorker([self.source.as_uri()], other.as_uri(), move=False)
+                copy_results = []
+                copy.completed.connect(lambda ok, error: copy_results.append((ok, error)))
+                copy.run()
+                self.assertEqual(copy_results, [(True, '')])
+                self.assertFalse(copy.requires_copy)
+                self.assertIsNone(copy.recovery_id)
+                self.assertEqual(TransferRecoveryJournal().recover(), [])
+            self.assertTrue(self.source.exists())
             self.assertEqual(manifest(other / 'source'), self.expected)
 
     def test_cross_filesystem_round_trip(self):
@@ -185,12 +222,19 @@ class TestNativeKioTransfers(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='mirivue-kio-cross-', dir=shared) as folder:
             other = Path(folder)
             ok, error = self.request('move', self.source, other)
+            self.assertFalse(ok)
+            self.assertTrue(self.source.exists())
+            self.assertFalse((other / 'source').exists())
+            ok, error = self.request('copy', self.source, other)
             self.assertTrue(ok, error)
-            self.assertFalse(self.source.exists())
+            self.assertEqual(manifest(self.source), self.expected)
             self.assertEqual(manifest(other / 'source'), self.expected)
             ok, error = self.request('move', other / 'source', self.target)
+            self.assertFalse(ok)
+            self.assertFalse((self.target / 'source').exists())
+            ok, error = self.request('copy', other / 'source', self.target)
             self.assertTrue(ok, error)
-            self.assertFalse((other / 'source').exists())
+            self.assertEqual(manifest(other / 'source'), self.expected)
             self.assertEqual(manifest(self.target / 'source'), self.expected)
 
 
@@ -230,7 +274,7 @@ class TestNativeKioTransfers(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get('MIRIVUE_TEST_PRIVATE_TMPFS') == '1',
                          'Requires an explicitly opted-in private CI tmpfs')
-    def test_full_destination_preserves_cross_filesystem_move_source(self):
+    def test_full_destination_preserves_cross_filesystem_copy_source(self):
         # Docker's /dev/shm is a private, bounded tmpfs (not the host's disk).
         # Actually exhaust it instead of injecting an error in another engine.
         shared = Path(os.environ.get('MIRIVUE_TEST_FULL_ROOT', '/dev/shm'))
@@ -246,7 +290,7 @@ class TestNativeKioTransfers(unittest.TestCase):
             with (destination / 'filler').open('wb') as filler:
                 free = os.statvfs(shared).f_bavail * os.statvfs(shared).f_frsize
                 os.posix_fallocate(filler.fileno(), 0, free - 65536)
-                ok, error = self.request('move', source, destination)
+                ok, error = self.request('copy', source, destination)
             self.assertFalse(ok)
             self.assertTrue(error)
             self.assertNotEqual(error, 'Transfert annulé.', 'a timeout must not masquerade as the filesystem error')

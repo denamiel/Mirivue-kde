@@ -1938,7 +1938,17 @@ class PaneMixin:
             view.set_drop_highlight(None)
             event.ignore()
             return
-        event.setDropAction(action)
+        # The target performs its own KIO job. External drag sources must
+        # not infer permission to delete originals from an accepted MoveAction,
+        # particularly when the native guard will offer a copy instead.
+        advertised_action = action
+        if not internal and action == Qt.DropAction.MoveAction and not pane_is_trash:
+            if not (possible & Qt.DropAction.CopyAction):
+                view.set_drop_highlight(None)
+                event.ignore()
+                return
+            advertised_action = Qt.DropAction.CopyAction
+        event.setDropAction(advertised_action)
         event.accept()
         if event.type() == QEvent.Type.Drop:
             view.set_drop_highlight(None)
