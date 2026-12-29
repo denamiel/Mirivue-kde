@@ -131,6 +131,32 @@ class TestNativeKioTransfers(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(list(self.target.iterdir()), [])
 
+    def test_move_symlink_itself_on_same_volume_and_reject_cross_volume_target(self):
+        with tempfile.TemporaryDirectory(prefix='mirivue-mount-link-', dir='/dev/shm') as folder:
+            other = Path(folder)
+            self.assertNotEqual(other.stat().st_dev, self.target.stat().st_dev)
+            file = other / 'external.dat'
+            file.write_bytes(b'original')
+            link = self.source / 'foreign-volume-link'
+            link.symlink_to(file)
+            ok, error = self.request('move', link, self.target)
+            self.assertTrue(ok, error)
+            self.assertFalse(link.is_symlink())
+            self.assertTrue((self.target / link.name).is_symlink())
+            self.assertEqual(file.read_bytes(), b'original')
+
+            dest_link = self.root / 'other-volume'
+            dest_link.symlink_to(other, target_is_directory=True)
+            regular = self.source / '.hidden'
+            outcome = {}
+            ok, error = services._kio_service_request('move', sources=[regular.as_uri()],
+                destination=dest_link.as_uri(), timeout=15, outcome=outcome)
+            self.assertFalse(ok)
+            self.assertTrue(outcome.get('requires_copy'), error)
+            self.assertIs(outcome.get('started'), False)
+            self.assertEqual(regular.read_bytes(), b'hidden')
+            self.assertFalse((other / regular.name).exists())
+
     def test_cross_filesystem_late_file_survives_explicit_native_copy(self):
         # Destination directory creation means KIO has already enumerated the
         # source tree. Add a child at this boundary while KIO transfers files.

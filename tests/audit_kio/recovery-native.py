@@ -122,3 +122,39 @@ with tempfile.TemporaryDirectory(prefix='mirivue-recovery-src-', dir='/dev/shm')
     assert hashlib.sha256(dst.read_bytes()).hexdigest() == expected
     assert journal.recover() == []
     print('REAL_CONFIRMED_COPY_NO_RECEIPT_OK', flush=True)
+
+    # A writer can change a region already copied. The protected operation is
+    # a copy, so such changes must remain accessible at the source, whatever
+    # the subsequent KIO copy result. Do not claim a consistent snapshot.
+    dst.unlink()
+    replacement = b'changed-source-prefix' * 4096
+    proc = subprocess.Popen(['dbus-run-session', '--', sys.executable, '-c', child_script, service,
+                             str(src), str(dst), 'copyas'], start_new_session=True, env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    injected = False
+    try:
+        until = time.monotonic() + 15
+        while proc.poll() is None and time.monotonic() < until:
+            if dst.exists() and 262144 <= dst.stat().st_size < size:
+                os.killpg(proc.pid, signal.SIGSTOP)
+                time.sleep(.025)
+                if dst.stat().st_size < size:
+                    with src.open('r+b') as f:
+                        f.write(replacement)
+                        f.flush()
+                        os.fsync(f.fileno())
+                    injected = True
+                os.killpg(proc.pid, signal.SIGCONT)
+                break
+        stdout, stderr = proc.communicate(timeout=20)
+        print(stdout.decode(errors='replace'), stderr.decode(errors='replace'), flush=True)
+    finally:
+        if proc.poll() is None:
+            try: os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError: pass
+        proc.wait(timeout=10)
+    assert injected, 'failed to inject the concurrent write during the native copy'
+    assert src.exists()
+    with src.open('rb') as f:
+        assert f.read(len(replacement)) == replacement
+    print('REAL_ACTIVE_SOURCE_MODIFICATION_PRESERVED', flush=True)
