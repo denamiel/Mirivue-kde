@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 from PySide6.QtCore import QSettings, QTimer, Qt, QItemSelectionModel
 from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QTableWidget, QPushButton, QGroupBox, QMessageBox
+from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QTableWidget, QPushButton, QGroupBox, QMessageBox, QLabel
 from mirivue.app import Window
 from mirivue.configuration import ConfigurationDialog
 from mirivue.metadata import basic_entry
@@ -49,6 +49,21 @@ class TestErgonomicsGui(unittest.TestCase):
             QItemSelectionModel.SelectionFlag.ClearAndSelect | QItemSelectionModel.SelectionFlag.Rows)
         self.window.update_main_menu_states()
         return row
+
+    def test_about_has_clickable_project_portal(self):
+        shown = []
+        def inspect(box):
+            shown.append(True)
+            self.assertIn('href="https://github.com/denamiel/Mirivue"', box.text())
+            self.assertTrue(box.textInteractionFlags() & Qt.TextInteractionFlag.LinksAccessibleByMouse)
+            self.assertTrue(any(label.openExternalLinks() and
+                                'https://github.com/denamiel/Mirivue' in label.text()
+                                for label in box.findChildren(QLabel)))
+            return QMessageBox.StandardButton.Ok
+
+        with patch.object(QMessageBox, 'exec', new=inspect):
+            self.window.about_action.trigger()
+        self.assertEqual(shown, [True])
 
     def test_actions_with_no_selection_and_no_jobs_are_disabled(self):
         self.window.update_main_menu_states()

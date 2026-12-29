@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Mirivue contributors
 # SPDX-License-Identifier: MIT
 """Standard KDE diagnostic dialogs, separate from file operations."""
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
 from . import __version__, RELEASE_DATE, AUTHOR, BUILD_REVISION
 from .i18n import tr, trf
 from .diagnostics import diagnostic_report, state_directory
@@ -10,7 +11,17 @@ from .platform_services import services
 
 class DiagnosticDialogsMixin:
     def show_about(self):
-        QMessageBox.about(self, tr('À propos de Mirivue'), trf('<h2>Mirivue</h2><p>Version : <b>\x1f0\x1f</b><br>Révision du paquet : <b>\x1f3\x1f</b><br>Date de publication : \x1f1\x1f<br>Nom : <b>\x1f2\x1f</b></p><p>Your Media, Clearly Organised</p><p>Gestion de fichiers et lecture locale des informations de vos vidéos, sons et images sous Linux.</p><p>Python · Qt/PySide6 · MediaInfo · FFmpeg<br>Distribution combinée : GNU GPL v3 ou ultérieure.<br>Parties originales sous MIT ; composants tiers sous leurs licences propres.<br>Voir LICENSE et LICENCES-TIERS.md dans les sources.</p>', __version__, RELEASE_DATE, AUTHOR, BUILD_REVISION))
+        text = trf('<h2>Mirivue</h2><p>Version : <b>\x1f0\x1f</b><br>Révision du paquet : <b>\x1f3\x1f</b><br>Date de publication : \x1f1\x1f<br>Nom : <b>\x1f2\x1f</b></p><p>Your Media, Clearly Organised</p><p>Gestion de fichiers et lecture locale des informations de vos vidéos, sons et images sous Linux.</p><p>Python · Qt/PySide6 · MediaInfo · FFmpeg<br>Distribution combinée : GNU GPL v3 ou ultérieure.<br>Parties originales sous MIT ; composants tiers sous leurs licences propres.<br>Voir LICENSE et LICENCES-TIERS.md dans les sources.</p>', __version__, RELEASE_DATE, AUTHOR, BUILD_REVISION)
+        text += '<p><a href="https://github.com/denamiel/Mirivue">https://github.com/denamiel/Mirivue</a></p>'
+        box = QMessageBox(self)
+        box.setWindowTitle(tr('À propos de Mirivue'))
+        box.setTextFormat(Qt.TextFormat.RichText)
+        box.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        box.setText(text)
+        box.setStandardButtons(QMessageBox.StandardButton.Ok)
+        for label in box.findChildren(QLabel):
+            label.setOpenExternalLinks(True)
+        box.exec()
 
     def show_diagnostics(self):
         report = diagnostic_report(__version__)
