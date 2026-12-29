@@ -1,0 +1,89 @@
+name: Vérifier les paquets COPR KDE stables 1.2.1
+on:
+  push:
+    branches: [codex/publication-kde-1-2-1-stable]
+    paths: [.github/workflows/verify-copr-kde-121.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      build: ${{ steps.source.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 578411c18041753292934e17ce7134288d0ad093
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y rpm2cpio cpio
+      - id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 578411c18041753292934e17ce7134288d0ad093
+          python3 - <<'PY'
+          import sys, time, subprocess, json, os
+          sys.path.insert(0,'packaging')
+          from verifier_copr_publication import api, verify_sources
+          sha='578411c18041753292934e17ce7134288d0ad093'
+          for _ in range(100):
+              run=json.loads(subprocess.check_output(['gh','api','repos/denamiel/Mirivue-kde/actions/runs/52449014266']))
+              assert run['head_sha']==sha and run['event']=='push' and run['head_branch']=='main'
+              if run['status']=='completed':
+                  if run['conclusion']!='success': raise RuntimeError(run['conclusion'])
+                  break
+              time.sleep(20)
+          else: raise TimeoutError('Qualification Fedora en attente')
+          builds=api('build/list/?ownername=pdenams&projectname=Mirivue-kde&limit=10')['items']
+          matches=[b for b in builds if (b.get('source_package') or {}).get('version')=='1.2.1-1']
+          assert len(matches)==1, matches
+          build=matches[0]
+          assert build['state']=='succeeded', build
+          assert set(build['chroots'])=={'fedora-44-x86_64','fedora-45-x86_64'}
+          verify_sources(build['source_package']['url'],'1.2.1',sha)
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('build='+str(build['id'])+'\n')
+          print('EXACT_KDE_STABLE_SOURCE_VERIFIED',build['id'],flush=True)
+          PY
+  verify:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: [44, 45]
+    container: fedora:${{ matrix.fedora }}
+    env:
+      FEDORA: ${{ matrix.fedora }}
+      BUILD: ${{ needs.source.outputs.build }}
+    steps:
+      - name: Vérifier dépôt réel, signature, installation et fenêtre
+        shell: bash
+        run: |
+          set -euo pipefail
+          dnf -y install dnf5-plugins xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon curl diffutils
+          dnf -y copr enable pdenams/Mirivue-kde
+          repo=copr:copr.fedorainfracloud.org:pdenams:Mirivue-kde
+          found=0
+          for attempt in {1..30}; do
+            dnf --repo="$repo" --refresh repoquery --qf '%{name} %{epoch} %{version} %{release} %{arch}\n' mirivue-kde | tee repo-versions
+            if grep -F "1.2.1 1.fc$FEDORA x86_64" repo-versions; then found=1; break; fi
+            sleep 20
+          done
+          test "$found" = 1
+          pkg=mirivue-kde-1.2.1-1.fc$FEDORA.x86_64
+          dnf --repo="$repo" download "$pkg"
+          test "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$pkg.rpm")" = "$pkg"
+          curl -fsSL "https://download.copr.fedorainfracloud.org/results/pdenams/Mirivue-kde/fedora-$FEDORA-x86_64/$BUILD-mirivue-kde/$pkg.rpm" -o expected.rpm
+          cmp "$pkg.rpm" expected.rpm
+          rpm --import https://download.copr.fedorainfracloud.org/results/pdenams/Mirivue-kde/pubkey.gpg
+          rpmkeys --checksig --verbose "$pkg.rpm" | tee signature
+          grep -i '7b3470a427ddd51876ffca8184ada4d0b2cca3cb: OK' signature
+          dnf -y --setopt=tsflags= install "./$pkg.rpm"
+          test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' mirivue-kde)" = "1.2.1-1.fc$FEDORA"
+          mirivue-kde --version
+          QT_QPA_PLATFORM=xcb xvfb-run -a dbus-run-session -- timeout 60 mirivue-kde --smoke-test
+          echo "COPR KDE STABLE FEDORA $FEDORA : source exacte, dépôt, signature, installation et lancement validés"
