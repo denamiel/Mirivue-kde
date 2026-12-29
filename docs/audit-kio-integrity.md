@@ -49,9 +49,14 @@ sont traités prudemment. La copie a son propre historique natif, sans
 confirmation trompeuse de déplacement. Vérifier la copie avant toute
 suppression manuelle ; il ne s'agit pas d'un instantané de fichiers ouverts.
 
-Les volumes NTFS3 et NTFS-3G locaux sont acceptés si le montage est établi ;
-les montages FUSE génériques et les périphériques non vérifiables restent
-traités comme indéterminés.
+Les volumes NTFS3 (pilote du noyau) sont acceptés si le montage est établi.
+Les essais réels sous Ubuntu 26.04 ont montré que NTFS-3G (montage
+FUSE/fuseblk) ne permettait pas cette vérification fiable via la résolution
+en cache. Par prudence, tous les montages FUSE, y compris NTFS-3G, sont
+traités comme indéterminés : même sur un seul disque NTFS-3G, Mirivue
+propose une copie explicite et conserve l'original. Les déplacements
+sur EXT4 et NTFS3 confirmés restent natifs. Il ne faut pas changer de pilote
+simplement pour contourner ce garde-fou.
 
 La comparaison utilise les identifiants de montage et de périphérique,
 y compris pour les montages bind et les liens symboliques. Elle ne constitue

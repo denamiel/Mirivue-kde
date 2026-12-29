@@ -71,18 +71,9 @@ inline std::optional<MirivueMoveVolume> mirivueMoveVolume(const QString &path, b
             return std::nullopt;
         const auto filesystem = line.mid(separator + 3).split(' ');
         const QByteArray kind = filesystem.value(0);
-        // Ubuntu can mount a directly attached NTFS disk through ntfs-3g
-        // (fuseblk) rather than the kernel's ntfs3 driver. Accept fuseblk
-        // only with a real, visible block device as its backing source.
-        // Generic FUSE, SSHFS and missing devices remain unverified.
-        if (kind == "fuseblk") {
-            const QByteArray backing = filesystem.value(1);
-            struct stat deviceStat {};
-            if (backing.startsWith("/dev/") && stat(backing.constData(), &deviceStat) == 0
-                && S_ISBLK(deviceStat.st_mode))
-                return MirivueMoveVolume{mountId, st.st_dev};
-            return std::nullopt;
-        }
+        // FUSE (including a block-backed NTFS-3G mount) can require
+        // userspace revalidation even for cached paths; never bypass the
+        // bounded-resolution guard to convert that uncertainty into a move.
         // Only locally managed filesystems for which rename is normally
         // meaningful. Network/FUSE/unrecognised backends need a copy.
         if (kind == "ext4" || kind == "ext3" || kind == "ext2" || kind == "xfs"
