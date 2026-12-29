@@ -1,0 +1,74 @@
+name: Vérifier COPR KDE testing 1.3.0-rc.3
+on:
+  push:
+    branches: [codex/publication-kde-1-3-0-rc3]
+    paths: [.github/workflows/verify-copr-kde-130-rc3.yml]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 92c325002364e176c2fe59e549d3a7acdd47648e
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y rpm2cpio cpio
+      - name: Vérifier la source native exacte et le build Fedora 45
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 92c325002364e176c2fe59e549d3a7acdd47648e
+          python3 - <<'PY'
+          import sys, time
+          sys.path.insert(0, 'packaging')
+          from verifier_copr_publication import api, verify_sources
+          for _ in range(60):
+              build = api('build/11608033')
+              assert build['ownername']=='pdenams' and build['projectname']=='Mirivue-kde-testing'
+              assert build['chroots']==['fedora-45-x86_64']
+              if build['state'] in ('failed','canceled'):
+                  raise RuntimeError(build['state'])
+              if build['state']=='succeeded':
+                  source=build['source_package']
+                  assert source['version']=='1.3.0-0.3.rc3'
+                  verify_sources(source['url'],'1.3.0','92c325002364e176c2fe59e549d3a7acdd47648e')
+                  print('EXACT_KDE_TESTING_SOURCE_VERIFIED', flush=True)
+                  break
+              time.sleep(20)
+          else:
+              raise TimeoutError('Build COPR en attente')
+          PY
+  verify:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    container: fedora:45
+    steps:
+      - name: Vérifier dépôt réel, signature, installation et fenêtre
+        shell: bash
+        run: |
+          set -euo pipefail
+          dnf -y install dnf5-plugins xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon curl
+          dnf -y copr enable pdenams/Mirivue-kde-testing
+          repo=copr:copr.fedorainfracloud.org:pdenams:Mirivue-kde-testing
+          found=0
+          for attempt in {1..30}; do
+            dnf --repo="$repo" --refresh repoquery --qf '%{name} %{epoch} %{version} %{release} %{arch}' mirivue-kde | tee repo-versions
+            if grep -F '1.3.0 0.3.rc3.fc45 x86_64' repo-versions; then found=1; break; fi
+            sleep 20
+          done
+          test "$found" = 1
+          pkg=mirivue-kde-1.3.0-0.3.rc3.fc45.x86_64
+          dnf --repo="$repo" download "$pkg"
+          test "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$pkg.rpm")" = "$pkg"
+          curl -fsSL "https://download.copr.fedorainfracloud.org/results/pdenams/Mirivue-kde-testing/fedora-45-x86_64/11608033-mirivue-kde/$pkg.rpm" -o expected.rpm
+          cmp "$pkg.rpm" expected.rpm
+          rpm --import https://download.copr.fedorainfracloud.org/results/pdenams/Mirivue-kde-testing/pubkey.gpg
+          rpmkeys --checksig --verbose "$pkg.rpm" | tee signature
+          grep -i '04be8f3823ec7343724e73972ca8109d4509e3b0: OK' signature
+          dnf -y --setopt=tsflags= install "./$pkg.rpm"
+          test "$(rpm -q --qf '%{VERSION}-%{RELEASE}' mirivue-kde)" = '1.3.0-0.3.rc3.fc45'
+          mirivue-kde --version
+          QT_QPA_PLATFORM=xcb xvfb-run -a dbus-run-session -- timeout 60 mirivue-kde --smoke-test
+          echo 'COPR KDE TESTING RC3 : source exacte, dépôt, signature, installation et lancement validés'
