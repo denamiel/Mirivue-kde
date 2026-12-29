@@ -3,6 +3,7 @@
 - Traitement explicite des transferts partiels : aucune mise à la corbeille d’une archive si un membre est ignoré ou si le résultat n’est pas confirmé.
 - Journal d’intégrité : supprimer uniquement les reçus de refus avant démarrage ou de conflit simple annulé sans mutation constatée ; conserver les avertissements en cas d’incertitude.
 - Maintien de la protection temporaire contre les écrasements à risque dans KIO.
+- Déplacements entre volumes ou sur montage non vérifiable : proposition explicite de copie sans suppression de la source. NTFS-3G/FUSE est traité comme indéterminé, même sur un disque unique ; les déplacements confirmés sur EXT4 et NTFS3 restent natifs.
 
 # 1.2.0 — 23 décembre 2026
 
