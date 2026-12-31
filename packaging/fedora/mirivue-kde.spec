@@ -125,16 +125,6 @@ done
 * Thu Dec 31 2026 Mirivue contributors - 1.3.0-1
 - Reconcile stable 1.2.1 and RC3; qualify final native KIO candidate.
 
-* Tue Dec 29 2026 Mirivue contributors - 1.3.0-0.3.rc3
-- Report skipped items as partial transfers and preserve archives.
-- Clear receipts only for verified no-change conflicts or rejected transfers.
-
-* Sat Dec 26 2026 Mirivue contributors - 1.3.0-0.2.rc2
-- Recheck native Trash contents from the Places context menu, without navigation.
-
-* Thu Dec 24 2026 Mirivue contributors - 1.3.0-0.1.rc1
-- Native KIO inventory events, folder tree, recursive remote search and size.
-
 * Tue Dec 29 2026 Mirivue contributors - 1.2.1-1
 - Report skipped items as partial transfers and preserve archives.
 - Clear receipts only for verified no-change conflicts or rejected transfers.

@@ -39,3 +39,5 @@ contrôles réussis ; la PR est exclusivement une qualification.
 Contrôles préliminaires : tests d'identité et de gardes de publication réussis
 dans le cloud ; le cas d'archive RPM cpio attend la CI Fedora. Aucun résultat
 de qualification natif définitif n'est revendiqué à ce stade.
+
+Premier passage du candidat 2184d98 : intégrité KIO, mesures et paquet Debian/Ubuntu réussis ; Fedora a refusé la métadonnée AppStream (comparateur traitant 1.3.0-rc.3 comme supérieur à 1.3.0) et signalé l'ordre chronologique des entrées RPM. Correction : les métadonnées publiques de la stable ne contiennent que l'historique des versions stables ; les trois RC restent intégralement documentées dans CHANGELOG.md et leur branche de qualification. Les historiques RPM/DEB suivent la succession stable ; contrôle de l'ordre des dates et des versions ajouté. Aucun garde-fou ni source fonctionnelle modifié. Requalification complète nécessaire.
