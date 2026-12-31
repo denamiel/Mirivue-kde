@@ -35,6 +35,15 @@ jobs:
           useradd -m mirivue-validation
           chown mirivue-validation /tmp/mirivue-validation
           runuser -u mirivue-validation -- bash -c 'cd "$HOME"; timeout 120 xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- bash "$1/debian/verify-installed.sh"' bash "$GITHUB_WORKSPACE"
+      - name: Migration depuis la version stable 1.2.1 et retour arrière
+        if: github.head_ref == 'codex/qualification-1-3-0-finale'
+        shell: bash
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get install -y --no-install-recommends curl ca-certificates dbus-x11
+          candidates=(../mirivue-kde_[0-9]*_amd64.deb)
+          test "${#candidates[@]}" = 1
+          bash packaging/qualifier_migrations_13.sh deb "${candidates[0]}"
       - name: Conserver les preuves de validation
         if: always()
         uses: actions/upload-artifact@v4
