@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 Name: mirivue-kde
 Version: 1.3.0
-Release: 0.3.rc3%{?dist}
+Release: 1%{?dist}
 Summary: Gestionnaire de fichiers multimedia pour KDE Plasma
 License: GPL-3.0-or-later AND GPL-2.0-or-later AND MIT AND BSD-2-Clause AND CC0-1.0
 Source0: Mirivue-1.3.0-KDE.tar.gz
@@ -34,7 +34,7 @@ Recommends: konsole, kio-extras
 %global __brp_python_bytecompile %{nil}
 
 %description
-Mirivue KDE 1.3.0-rc.3 avec assistants KIO et moteur de vue natif compiles.
+Mirivue KDE 1.3.0 avec assistants KIO et moteur de vue natif compiles.
 
 %prep
 %setup -q -n Mirivue-1.3.0-KDE
@@ -122,6 +122,9 @@ done
 %{_datadir}/swcatalog/xml/mirivue-local.xml
 
 %changelog
+* Thu Dec 31 2026 Mirivue contributors - 1.3.0-1
+- Reconcile stable 1.2.1 and RC3; qualify final native KIO candidate.
+
 * Tue Dec 29 2026 Mirivue contributors - 1.3.0-0.3.rc3
 - Report skipped items as partial transfers and preserve archives.
 - Clear receipts only for verified no-change conflicts or rejected transfers.
@@ -131,6 +134,10 @@ done
 
 * Thu Dec 24 2026 Mirivue contributors - 1.3.0-0.1.rc1
 - Native KIO inventory events, folder tree, recursive remote search and size.
+
+* Tue Dec 29 2026 Mirivue contributors - 1.2.1-1
+- Report skipped items as partial transfers and preserve archives.
+- Clear receipts only for verified no-change conflicts or rejected transfers.
 
 * Wed Dec 23 2026 Mirivue contributors - 1.2.0-1
 - Fix Edit menu selection, incorporate the RC1 and RC2 improvements.

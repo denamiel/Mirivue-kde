@@ -13,21 +13,21 @@ class TestReleaseIdentity(unittest.TestCase):
         version = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
                        and any(isinstance(t,ast.Name) and t.id=='__version__' for t in n.targets))
         python_version = tomllib.loads((ROOT/'pyproject.toml').read_text())['project']['version']
-        self.assertEqual(version, '1.3.0-rc.3')
-        self.assertEqual(python_version, '1.3.0rc3')
+        self.assertEqual(version, '1.3.0')
+        self.assertEqual(python_version, '1.3.0')
         for path in ('packaging/org.pdenams.Mirivue.Qt.metainfo.xml','packaging/mirivue-local.xml'):
             release = ET.parse(ROOT/path).find('.//release')
             self.assertEqual(release.attrib['version'], version, path)
-            self.assertEqual(release.attrib['date'], '2026-12-29')
-            self.assertEqual(release.attrib['type'], 'development')
+            self.assertEqual(release.attrib['date'], '2026-12-31')
+            self.assertEqual(release.attrib['type'], 'stable')
 
-    def test_rpm_candidate_identity_cannot_look_stable(self):
+    def test_rpm_final_identity_uses_release_one(self):
         spec = (ROOT/'packaging/fedora/mirivue-kde.spec').read_text()
         self.assertIn('kf6-kio-devel >= 6.21', spec)
         self.assertIn('Version: 1.3.0', spec)
-        self.assertIn('Release: 0.3.rc3%{?dist}', spec)
+        self.assertIn('Release: 1%{?dist}', spec)
         self.assertIn('Mirivue-1.3.0-KDE.tar.gz', spec)
-        self.assertTrue((ROOT/'debian/changelog').read_text().startswith('mirivue-kde (1.3.0~rc3-1)'))
+        self.assertTrue((ROOT/'debian/changelog').read_text().startswith('mirivue-kde (1.3.0-1)'))
 
     def test_media_read_failure_is_explained_without_claiming_a_crash(self):
         tree = ast.parse((ROOT/'mirivue/metadata.py').read_text())

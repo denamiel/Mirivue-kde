@@ -53,7 +53,7 @@ class AutomaticReleaseTests(unittest.TestCase):
                 (root/name).write_text(candidate[name])
                 self.assertIsNone(channel.stable_version(root), name)
                 (root/name).write_text(value)
-            self.assertIsNone(channel.stable_version(ROOT), 'candidate checkout must never reach stable')
+            self.assertEqual(channel.stable_version(ROOT), '1.3.0')
             self.assertEqual(channel.stable_version(root), '1.2.0')
 
     @unittest.skipUnless(shutil.which('cpio'), 'cpio is required for real RPM payload fixtures')
