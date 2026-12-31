@@ -23,7 +23,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "d1f75d2506db241d1c3c01491521318e7035f267"
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)" = "d1f75d2506db241d1c3c01491521318e7035f267"
           export DEBIAN_FRONTEND=noninteractive
           mk-build-deps --install --remove --tool 'apt-get -y --no-install-recommends' debian/control
           dpkg-buildpackage --build=binary --no-sign
