@@ -18,18 +18,92 @@ class TestStartupHidden(unittest.TestCase):
             w.navigate(str(folder))
             self.settle()
             def watched():
-                return str(folder.resolve()) in w.visible_watcher.directories()
-            _wait_native_contract(self.app, watched, 'missing local watch')
+                fallback = str(folder.resolve()) in w.visible_watcher.directories()
+                if recursive:
+                    return fallback
+                return inventory.watch_ready(w.bound_pane.inventory_changed) and not fallback
+            _wait_native_contract(self.app, watched, 'incorrect local watch mode', 5000)
             if not recursive:
                 process = inventory.process
                 self.assertIsNotNone(process)
                 process.kill()
+                _wait_native_contract(self.app, lambda: str(folder.resolve()) in w.visible_watcher.directories(),
+                                      'Qt fallback not restored after KIO loss', 4000)
                 _wait_native_contract(self.app, lambda: inventory.process not in (None, process)
                                       and not w.scanning and watched(), 'missing watch after restart', 8000)
             path = folder / 'external.txt'
             path.touch()
             _wait_native_contract(self.app, lambda: path in [r.path for r in w.model.rows],
                                   'external file not listed', 3000)
+
+    def test_kio_only_shared_watch_preserves_membership_and_hidden_policy(self):
+        from mirivue.ui_contract import _wait_native_contract
+        from mirivue.inventory import inventory
+        w = self.window
+        folder = self.folders[0].resolve()
+        w.set_split_view(True)
+        self.settle()
+        for pane in w.panes:
+            w.run_in_pane(pane, w.navigate, str(folder))
+        self.settle()
+        def kio_only():
+            return (all(inventory.watch_ready(getattr(p, 'inventory_changed', None))
+                        for p in w.panes) and str(folder) not in w.visible_watcher.directories())
+        _wait_native_contract(self.app, kio_only, 'two native subscriptions not ready', 7000)
+        def seen(path, visible=True):
+            return all(any(row.path == path for row in p.model.rows) == visible for p in w.panes)
+        source = folder / 'nouveau '
+        source.write_text('foo')
+        _wait_native_contract(self.app, lambda: seen(source), 'KIO-only add lost', 5000)
+        target = folder / 'renommé '
+        source.rename(target)
+        _wait_native_contract(self.app, lambda: seen(source, False) and seen(target),
+                              lambda: f'KIO-only rename lost: rows={[[str(r.path) for r in p.model.rows] for p in w.panes]!r}, snapshots={w._visible_snapshots!r}', 5000)
+        marker = folder / '.hidden'
+        marker.write_text(target.name + '\n')
+        _wait_native_contract(self.app, lambda: seen(target, False), 'hidden policy creation lost', 6000)
+        self.assertIn(str(marker), w.visible_watcher.files())
+        marker.write_text('')
+        _wait_native_contract(self.app, lambda: seen(target), 'hidden policy edit lost', 6000)
+        target.unlink()
+        _wait_native_contract(self.app, lambda: seen(target, False), 'KIO-only deletion lost', 5000)
+        self.assertTrue(kio_only())
+
+    def test_late_metadata_and_palette_notifications_after_window_close(self):
+        from unittest.mock import Mock, patch
+        from shiboken6 import delete, isValid
+        from PySide6.QtCore import QCoreApplication, QEvent
+        w = self.window
+        self.settle()
+        callback = Mock()
+        with patch.object(sys, 'excepthook') as exceptions:
+            w.inspect_visible_entries([self.folders[0] / 'note.txt'], callback,
+                                      show_progress=True, read_metadata=False)
+            worker = w._visible_workers[-1]
+            self.assertTrue(worker.wait(5000))
+            # The worker has signalled completion, but its GUI-thread
+            # callback has not necessarily run yet. Reproduce destruction
+            # ordering observed on immediate Ctrl+Q after a file move.
+            w.quit_requested = True
+            w.closing = True
+            self.assertTrue(w.close())
+            if isValid(worker):
+                delete(worker)
+            self.assertFalse(isValid(worker))
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.MetaCall)
+            self.app.processEvents()
+            callback.assert_not_called()
+            self.assertFalse(w.runtime_tasks.running())
+            self.windows.remove(w)
+            delete(w)
+            # Window owns the QSettings QObject. The shared parity fixture
+            # still needs a fresh settings handle for its tearDown.
+            from PySide6.QtCore import QSettings
+            self.settings = QSettings(str(self.root / 'settings.ini'), QSettings.Format.IniFormat)
+            self.assertFalse(isValid(w))
+            w.refresh_symbolic_icons()
+            self.app.processEvents()
+            exceptions.assert_not_called()
 
     def test_saved_locations_exclude_passwords(self):
         from unittest.mock import patch
@@ -64,6 +138,80 @@ class TestStartupHidden(unittest.TestCase):
             self.assertTrue(w.refresh.isEnabled())
             self.assertFalse(w.stop.isEnabled())
             right.scanning = False
+
+    def test_local_delta_refresh_targets_only_notified_children(self):
+        from unittest.mock import patch
+        from mirivue.directory_listing import directory_snapshot, directory_snapshot_delta
+        from mirivue.ui_contract import _wait_native_contract
+        w = self.window
+        self.settle()
+        folder = self.folders[0].resolve()
+        w.watch_visible_directories()
+        w.visible_watcher.blockSignals(True)
+        w.inventory_timer.stop()
+        w.visible_timer.stop()
+        w._visible_delta_paths.clear()
+        baseline = directory_snapshot(folder)
+        self.assertIsNotNone(baseline)
+        w._visible_snapshots[folder] = baseline
+        path = folder / 'nouveau '
+        path.write_text('change')
+        from PySide6.QtCore import QUrl
+        from mirivue.inventory_delta import local_delta_paths
+        changes = [{'op': 'add', 'after': {'url': QUrl.fromLocalFile(str(path)).toString(),
+                                           'realName': path.name}}]
+        with patch('mirivue.directory_listing.directory_snapshot_delta',
+                   wraps=directory_snapshot_delta) as partial, patch(
+                   'mirivue.directory_listing.directory_snapshot', wraps=directory_snapshot) as full:
+            w.queue_visible_folder_refresh(folder, local_delta_paths(folder, changes))
+            _wait_native_contract(self.app, lambda: any(row.path == path for row in w.model.rows),
+                                  'detailed local notification not applied', 4000)
+            partial.assert_called_once()
+            full.assert_not_called()
+        w.queue_visible_folder_refresh(folder, {path})
+        w.queue_visible_folder_refresh(folder)
+        w.queue_visible_folder_refresh(folder, {path})
+        self.assertIsNone(w._visible_delta_paths[folder])
+        w.visible_timer.stop()
+
+    def test_remote_delta_keeps_selection_and_other_rows(self):
+        from PySide6.QtCore import QItemSelectionModel
+        from mirivue.inventory_delta import remote_delta_row
+        from mirivue.item_presentation import map_file_index
+        w = self.window
+        self.settle()
+        pane = w.bound_pane
+        folder = 'sftp://example.invalid/test'
+        def item(name, size=5, **updates):
+            return dict({'url': folder + '/' + name, 'realName': name, 'name': name,
+                         'hidden': name.startswith('.'), 'directory': False,
+                         'size': size, 'modified': 123, 'accessed': 123}, **updates)
+        first, selected = item('first'), item('selected')
+        w.folder = pane.folder = folder
+        w.model.clear()
+        rows = [remote_delta_row(folder, value) for value in (first, selected)]
+        w.model.add_preliminary(rows)
+        w.model.complete_inventory = True
+        indexes = w.model.positions_for_path(selected['url'])
+        index = map_file_index(w.proxy, w.model.index(indexes[0], 0))
+        self.assertTrue(index.isValid(), "Native presentation must map the selected file")
+        w.table.selectionModel().select(index, QItemSelectionModel.SelectionFlag.Select |
+                                       QItemSelectionModel.SelectionFlag.Rows)
+        self.assertEqual(len(w.table.selectionModel().selectedRows()), 1)
+        self.assertEqual(w.row(w.table.selectionModel().selectedRows()[0]).path, selected['url'])
+        pane.hidden_state = False
+        events = [{'op': 'remove', 'before': first},
+                  {'op': 'refresh', 'before': selected, 'after': dict(selected, size=42)},
+                  {'op': 'add', 'after': item('.private')}]
+        self.assertTrue(w.apply_remote_inventory_delta(pane, events))
+        self.assertEqual([r.path for r in w.model.rows], [selected['url']])
+        self.assertEqual(w.model.rows[0].sort_values[1], 42)
+        self.assertEqual(w.model.hidden_rows[folder + '/.private'].real_name, '.private')
+        self.assertEqual(len(w.table.selectionModel().selectedRows()), 1)
+        self.assertEqual(w.model.rows[w.proxy.mapToSource(w.table.selectionModel().selectedRows()[0]).row()].path,
+                         selected['url'])
+        self.assertFalse(w.apply_remote_inventory_delta(pane, [{'op': 'remove', 'before': first}]))
+        self.assertEqual(len(w.model.rows), 1)
 
     def test_late_metadata_survives_hide_and_reveal(self):
         from mirivue.metadata import fingerprint

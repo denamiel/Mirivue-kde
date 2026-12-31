@@ -2,8 +2,8 @@
 
 ## Références de version
 
-Version stable préparée : **1.2.1** (candidat, 1.2.0 reste distribuée). Dans la recette :
-`Version: 1.2.1` et `Release: 1%{?dist}`. Les deux plans automatiques
+Version stable distribuée : **1.2.1-1**. Le candidat final 1.3.0 a pour identité
+`Version: 1.3.0` et `Release: 1%{?dist}`. Qualification en PR brouillon, sans publication COPR, Arch ni Kubuntu. La fusion et la publication attendent un accord explicite. Les deux plans automatiques
 refusent toujours les préversions, même si un seul marqueur reste en développement.
 La RC2 a été distribuée séparément dans COPR Mirivue-kde-testing.
 Les révisions précédentes `0.196.beta1.1` et `0.196.beta1.2` sont historiques.

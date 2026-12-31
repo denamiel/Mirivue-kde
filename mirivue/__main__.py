@@ -34,6 +34,10 @@ elif '--smoke-test' in sys.argv[1:]:
     application.processEvents()
     print(f'Mirivue {__version__}: interface initialisée')
 elif '--native-places-contract' in sys.argv[1:]:
+    import faulthandler
+    import os
+    import traceback
+    faulthandler.dump_traceback_later(20, repeat=False)
     configure_logging(__version__)
     from PySide6.QtWidgets import QApplication
     from .app import Window, prepare_audio_stream_identity, prepare_system_style
@@ -44,8 +48,15 @@ elif '--native-places-contract' in sys.argv[1:]:
     services.initialize_icon_theme()
     application = QApplication.instance() or QApplication(['Mirivue', '--native-places-contract'])
     prepare_system_style(application)
-    check_native_places(Window(), application)
-    print(f'Mirivue {__version__}: panneau Emplacements natif vérifié')
+    try:
+        check_native_places(Window(), application)
+    except BaseException:
+        traceback.print_exc()
+        sys.stderr.flush()
+        # Do not let the normal application exception hook open a modal dialog
+        # waiting for a human in the automated desktop contract.
+        os._exit(1)
+    print(f'Mirivue {__version__}: panneaux Emplacements et Dossiers natifs vérifiés', flush=True)
 elif '--ui-contract' in sys.argv[1:]:
     import faulthandler
     import os

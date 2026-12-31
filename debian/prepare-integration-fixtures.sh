@@ -22,6 +22,19 @@ df -T /media/validation/MIRIVUE_*
 mkdir -p "$HOME/validation-ssh" /tmp/validation-smb
 printf 'sftp-fixture\n' > "$HOME/validation-ssh/exemple.txt"
 printf 'smb-fixture\n' > /tmp/validation-smb/exemple.txt
+# Real recursive KIO fixtures on the isolated loopback servers.
+for root in "$HOME/validation-ssh" /tmp/validation-smb; do
+  mkdir -p "$root/recherche-kio/visible" "$root/recherche-kio/.private"
+  printf 'abcde' > "$root/recherche-kio/visible/match-é%.txt"
+  printf 'xyz' > "$root/recherche-kio/.private/match-secret.txt"
+  printf '1234567' > "$root/recherche-kio/match-racine.txt"
+done
+printf 'xx' > "$HOME/validation-ssh/recherche-kio/visible/match-espace "
+ln -s visible "$HOME/validation-ssh/recherche-kio/lien"
+mkdir -p "$HOME/validation-ssh/inaccessible-kio/interdit"
+printf 'abc' > "$HOME/validation-ssh/inaccessible-kio/match-accessible.txt"
+printf 'inaccessible' > "$HOME/validation-ssh/inaccessible-kio/interdit/match-interdit.txt"
+chmod 000 "$HOME/validation-ssh/inaccessible-kio/interdit"
 ssh-keygen -q -t ed25519 -N '' -f "$HOME/.ssh/id_ed25519"
 cat "$HOME/.ssh/id_ed25519.pub" >> "$HOME/.ssh/authorized_keys"
 ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new validation@127.0.0.1 true

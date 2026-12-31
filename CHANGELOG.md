@@ -1,9 +1,37 @@
-# 1.2.1 — 29 décembre 2026 (candidat)
+# 1.3.0 — 31 décembre 2026 (qualification avant publication)
+
+- Inventaires et notifications KIO progressifs, arborescence native, recherche récursive et tailles SMB/SFTP.
+- Corbeille : état actualisé au clic droit du panneau Emplacements.
+- Protections de 1.2.1 et de RC3 conservées : transferts partiels signalés, archives conservées, écrasements à risque refusés, déplacements incertains convertis en copies explicites avec source préservée.
+
+# 1.3.0-rc.3 — 29 décembre 2026 (candidat)
 
 - Traitement explicite des transferts partiels : aucune mise à la corbeille d’une archive si un membre est ignoré ou si le résultat n’est pas confirmé.
 - Journal d’intégrité : supprimer uniquement les reçus de refus avant démarrage ou de conflit simple annulé sans mutation constatée ; conserver les avertissements en cas d’incertitude.
 - Maintien de la protection temporaire contre les écrasements à risque dans KIO.
 - Déplacements entre volumes ou sur montage non vérifiable : proposition explicite de copie sans suppression de la source. NTFS-3G/FUSE est traité comme indéterminé, même sur un disque unique ; les déplacements confirmés sur EXT4 et NTFS3 restent natifs.
+
+# 1.2.1 — 29 décembre 2026
+
+- Traitement explicite des transferts partiels : aucune mise à la corbeille d’une archive si un membre est ignoré ou si le résultat n’est pas confirmé.
+- Journal d’intégrité : supprimer uniquement les reçus de refus avant démarrage ou de conflit simple annulé sans mutation constatée ; conserver les avertissements en cas d’incertitude.
+- Maintien de la protection temporaire contre les écrasements à risque dans KIO.
+- Déplacements entre volumes ou sur montage non vérifiable : proposition explicite de copie sans suppression de la source. NTFS-3G/FUSE est traité comme indéterminé, même sur un disque unique ; les déplacements confirmés sur EXT4 et NTFS3 restent natifs.
+
+# 1.3.0-rc.2 — 26 décembre 2026
+
+- Corriger « Vider la corbeille » au clic droit du panneau Emplacements, même si la corbeille n’a pas été ouverte. Vérifier son contenu par KIO de manière asynchrone, sans modifier la navigation ni la confirmation avant suppression.
+
+# 1.3.0-rc.1 — 24 décembre 2026
+
+Préversion de qualification, distincte du circuit stable.
+
+- Inventaires KIO ponctuels progressifs, sans abonnement persistant.
+- Application ciblée des événements détaillés de KCoreDirLister et secours Qt lors des interruptions.
+- Panneau Dossiers avec KDirModel et KDirSortFilterProxyModel natifs, chargement à la demande.
+- Recherche récursive SMB/SFTP via KIO, taille et nombre des éléments distants calculés en arrière-plan avec indication des résultats partiels.
+- Banc comparatif reproductible avec 1.2.0 ; mémoire du processus KIO auxiliaire réduite sur les grands inventaires (voir le rapport de qualification).
+- Éviter les notifications Qt tardives sur des objets détruits lors de la fermeture après une opération de fichiers.
 
 # 1.2.0 — 23 décembre 2026
 

@@ -64,6 +64,13 @@ jobs:
             sha256sum -c "$validation_dir/temoin.sha256"
             grep -q '^stable-audit=preserver$' "$validation_config/pdenams/Mirivue.conf"
           done
+      - name: Migration depuis la version stable 1.2.1 et retour arrière
+        if: github.head_ref == 'codex/qualification-1-3-0-finale'
+        shell: bash
+        run: |
+          candidates=(dist/mirivue-kde-[0-9]*.pkg.tar.zst)
+          test "${#candidates[@]}" = 1
+          bash packaging/qualifier_migrations_13.sh arch "${candidates[0]}"
       - name: Aperçus, PipeWire et session du paquet Arch installé
         run: |
           set -euo pipefail

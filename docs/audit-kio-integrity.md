@@ -35,7 +35,7 @@ sa réactivation. Les candidats ne constituent pas une publication.
 
 - Reproduction indépendante du conflit ignoré : [Fedora 45 / KIO 6.33](https://github.com/denamiel/Mirivue-kde/actions/runs/52408399013/job/162114049645). `native_ok=1` pour le fichier et le dossier ignorés, alors que seule la copie ordinaire est effective. Le résultat exporté doit être partiel ; l’historique natif de la sous-opération réussie reste valide. Aucun compte d’éléments ignorés n’est inventé après « Ignorer tout ». Les extractions partielles ou non confirmées n’autorisent jamais la mise à la corbeille de l’archive.
 - Un reçu est écarté après un refus explicite avant démarrage, ou après une annulation/ignorance confirmée d’un seul conflit de fichiers réguliers avec les deux identités et les métadonnées des répertoires parents inchangées. Ce contrôle ne dispense jamais du reçu en cas d’arrêt brutal, de dossiers, de mutation, ou de résultat inconnu.
-- Nouveau numéro candidat : 1.2.1 ; ne pas publier avant les qualifications. Le lien Debian/Kubuntu reste celui du dernier paquet réellement publié.
+- Ces corrections ont été préparées dans 1.3.0-rc.3 et portées dans 1.2.1. Le candidat final les conserve ; aucune publication avant qualification et accord. Le lien Debian/Kubuntu reste celui du dernier paquet réellement publié.
 
 ### Protection provisoire des déplacements entre volumes (29 décembre)
 

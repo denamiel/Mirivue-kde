@@ -46,6 +46,19 @@ class TestRuntimeTaskRegistry(unittest.TestCase):
         self.assertEqual(registry.descriptions(), [])
         self.assertEqual(registry.request_stop_all(), [])
 
+    def test_late_destroyed_callback_after_registry_deletion_is_safe(self):
+        registry = RuntimeTaskRegistry(self.application)
+        worker = QThread()
+        registry.track(worker, 'lecture différée')
+        key = id(worker)
+        delete(registry)
+        self.assertFalse(isValid(registry))
+        # QObject destruction of the window can delete the registry before
+        # the worker's queued completion or destroyed callback is delivered.
+        registry._forget(key)
+        self.assertNotIn(key, registry._threads)
+        delete(worker)
+
     def test_explicitly_protected_transfer_is_not_cancelled_with_lookup_tasks(self):
         class Worker(QThread):
             def run(self):

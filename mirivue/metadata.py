@@ -330,6 +330,7 @@ class Video:
     personal_label_color: str = ''
     is_hidden: bool | None = None
     real_name: str = ''
+    remote_link: bool = False
 
     def __post_init__(self):
         if self.is_hidden is None:
@@ -341,13 +342,13 @@ class Video:
         while len(self.sort_values) < len(HEADERS):
             self.sort_values.append(-1)
 
-def remote_entry(uri, name, is_dir=False, size=0, modified=0, mime='', accessed=0, original_path='', deleted='', local_path='', hidden=None, real_name=''):
+def remote_entry(uri, name, is_dir=False, size=0, modified=0, mime='', accessed=0, original_path='', deleted='', local_path='', hidden=None, real_name='', remote_link=False):
     """Build a read-only row returned by the KIO listing backend."""
     from urllib.parse import urlparse
     from .locations import ARCHIVE_PROTOCOLS
     parsed = urlparse(str(uri))
     path = Path(uri) if parsed.scheme.casefold() in ARCHIVE_PROTOCOLS else uri
-    row = Video(path, is_dir=is_dir, is_video=False, media_type=tr('folder') if is_dir else tr('other'), is_hidden=hidden, real_name=real_name)
+    row = Video(path, is_dir=is_dir, is_video=False, media_type=tr('folder') if is_dir else tr('other'), is_hidden=hidden, real_name=real_name, remote_link=remote_link)
     # KIO's UDS_LOCAL_PATH: Trash accepts the item only when it has one.
     row.local_path = str(local_path or '')
     size_value = None if is_dir else int(size or 0)

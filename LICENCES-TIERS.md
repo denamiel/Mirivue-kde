@@ -67,7 +67,7 @@ restent fournis par KDE/la distribution, sans copie de leurs exécutables.
 
 ## Code natif original sous MIT
 
-Les vingt-six fichiers suivants portent un en-tête MIT ; les sources Dolphin ne
+Les vingt-sept fichiers suivants portent un en-tête MIT ; les sources Dolphin ne
 sont pas incluses dans cette liste.
 
 - `native/clipboard-paste.cpp`
@@ -75,6 +75,7 @@ sont pas incluses dans cette liste.
 - `native/desktop-dialogs.cpp`
 - `native/desktop-shortcuts.cpp`
 - `native/file-properties.cpp`
+- `native/folder-tree.cpp`
 - `native/item-presentation.cpp`
 - `native/job-progress.cpp`
 - `native/kio-applications.cpp`

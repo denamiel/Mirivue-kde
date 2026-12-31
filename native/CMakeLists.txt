@@ -30,7 +30,7 @@ install(TARGETS mirivue-dolphin-view LIBRARY DESTINATION lib/mirivue-kde/tools)
 option(MIRIVUE_VIEWS_ONLY "Build native view engines for automated GUI tests" OFF)
 option(MIRIVUE_NAVIGATOR_TESTS "Build the native breadcrumb rendering checks" OFF)
 add_executable(mirivue-kio-list kio-list.cpp)
-target_link_libraries(mirivue-kio-list PRIVATE Qt6::Core KF6::KIOCore)
+target_link_libraries(mirivue-kio-list PRIVATE Qt6::Core KF6::KIOCore KF6::CoreAddons)
 if(MIRIVUE_NAVIGATOR_TESTS)
     add_library(mirivue-open-with-reference SHARED tests/open-with-reference.cpp)
     target_link_libraries(mirivue-open-with-reference PRIVATE Qt6::Widgets KF6::KIOWidgets KF6::KIOCore)
@@ -79,7 +79,7 @@ add_executable(mirivue-kio-places kio-places.cpp)
 target_link_libraries(mirivue-kio-places PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets KF6::KIOFileWidgets)
 
 add_library(mirivue-kio-places-widget SHARED kio-places-widget.cpp)
-target_sources(mirivue-kio-places-widget PRIVATE terminal-widget.cpp path-navigator.cpp context-menu-settings.cpp toolbar-editor.cpp desktop-dialogs.cpp open-with-menu.cpp clipboard-paste.cpp file-properties.cpp)
+target_sources(mirivue-kio-places-widget PRIVATE terminal-widget.cpp path-navigator.cpp context-menu-settings.cpp toolbar-editor.cpp desktop-dialogs.cpp open-with-menu.cpp clipboard-paste.cpp file-properties.cpp folder-tree.cpp)
 target_link_libraries(mirivue-kio-places-widget PRIVATE Qt6::Widgets Qt6::Xml KF6::KIOFileWidgets KF6::KIOWidgets KF6::JobWidgets KF6::ConfigCore KF6::ConfigWidgets KF6::ColorScheme KF6::IconThemes KF6::XmlGui KF6::Parts KF6::CoreAddons KF6::WindowSystem KF6::Service KF6::NewStuffWidgets)
 
 install(TARGETS mirivue-kio-list mirivue-kio-open mirivue-kio-applications mirivue-kio-empty-trash mirivue-kio-transfer mirivue-kio-service mirivue-kio-preview mirivue-kio-places mirivue-job-progress

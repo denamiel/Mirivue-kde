@@ -1,7 +1,7 @@
 # Mirivue KDE
 
 Gestionnaire de fichiers multimédia à deux panneaux pour KDE Plasma.
-Version stable publiée : **[1.2.1](https://github.com/denamiel/Mirivue-kde/releases/tag/v1.2.1)**. Les commandes de sélection du menu Édition agissent sur le panneau actif, sans perturber les raccourcis ni les champs de saisie.
+Version stable publiée : **[1.2.1](https://github.com/denamiel/Mirivue-kde/releases/tag/v1.2.1)**. Cette branche isolée qualifie le candidat final **1.3.0**, non publié. Voir [le chantier et ses critères](docs/CHANTIER-1.3.0.md). Les commandes de sélection du menu Édition agissent sur le panneau actif, sans perturber les raccourcis ni les champs de saisie.
 
 En vue scindée, Ctrl+H change la visibilité des fichiers cachés dans le panneau actif. Les autres panneaux conservent leur choix pendant la navigation. Les styles propres à un dossier restent prioritaires lorsqu’ils sont activés. Les nouveaux panneaux utilisent la dernière préférence commune, sous réserve du masquage au démarrage.
 

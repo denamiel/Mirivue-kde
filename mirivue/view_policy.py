@@ -7,7 +7,7 @@ from pathlib import Path
 from .locations import Location
 from .settings_privacy import saved_location
 from .metadata import HEADERS
-from PySide6.QtCore import QDir, QStandardPaths, QUrl, Qt
+from PySide6.QtCore import QStandardPaths, QUrl, Qt
 
 
 def per_folder_views(settings):
@@ -49,11 +49,15 @@ def stored_style(settings, folder):
 
 class ViewPolicyMixin:
     def apply_hidden_filter(self):
-        flags = QDir.Filter.AllDirs | QDir.Filter.NoDotAndDotDot
-        if self.hidden.isChecked():
-            flags |= QDir.Filter.Hidden
-        if self.filesystem.filter() != flags:
-            self.filesystem.setFilter(flags)
+        if not getattr(self, '_pane_context_depth', 0):
+            self.folder_tree.set_hidden(self.hidden.isChecked())
+
+    def sync_folder_tree(self):
+        if (getattr(self, '_pane_context_depth', 0) or self.browser.isHidden()
+                or not self.folder or getattr(self.bound_pane, 'network_folder', None)):
+            return
+        self.folder_tree.set_hidden(self.hidden.isChecked())
+        self.folder_tree.set_path(self.folder)
 
     def change_hidden(self, checked):
         self._startup_hidden_override = False
