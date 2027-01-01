@@ -9,9 +9,15 @@ from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QProgressBar, Q
 from .extensions import fingerprint
 from .metadata import quantity
 from .pane_status import summarize_items
-from . import library
+from . import library, __version__
+from html import escape
 from .iconography import themed_icon
 LABELS = {tr('duration'): tr('Durée totale des dossiers'), tr('duplicates'): tr('Recherche de doublons')}
+
+def render_guide_html(language):
+    guide = 'fonctionnalites_en.html' if language == 'en' else 'fonctionnalites.html'
+    return (Path(__file__).parent / guide).read_text(encoding='utf-8').replace('{MIRIVUE_VERSION}', escape(__version__))
+
 
 class JobMixin:
 
@@ -84,8 +90,7 @@ class JobMixin:
         dialog.resize(850, 650)
         layout = QVBoxLayout(dialog)
         browser = QTextBrowser()
-        guide = 'fonctionnalites_en.html' if configured_language() == 'en' else 'fonctionnalites.html'
-        browser.setHtml((Path(__file__).parent / guide).read_text())
+        browser.setHtml(render_guide_html(configured_language()))
         layout.addWidget(browser)
         close = QPushButton(tr('Fermer'))
         close.clicked.connect(dialog.accept)
