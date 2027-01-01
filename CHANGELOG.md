@@ -1,4 +1,4 @@
-# 1.3.0 — 31 décembre 2026 (qualification avant publication)
+# 1.3.0 — 31 décembre 2026 (stable)
 
 - Inventaires et notifications KIO progressifs, arborescence native, recherche récursive et tailles SMB/SFTP.
 - Corbeille : état actualisé au clic droit du panneau Emplacements.
