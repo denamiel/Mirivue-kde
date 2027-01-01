@@ -1,0 +1,39 @@
+name: Vérification des RPM publics signés 1.3.0
+on:
+  push:
+    branches: [codex/verifier-copr-1-3-0]
+    paths: [.github/workflows/verifier-copr-1-3-0.yml]
+permissions:
+  contents: read
+jobs:
+  public-rpm:
+    runs-on: ubuntu-latest
+    container: fedora:${{ matrix.fedora }}
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: ['44','45']
+    steps:
+      - name: Vérifier la dernière version réellement servie et sa signature
+        env:
+          FEDORA: ${{ matrix.fedora }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dnf -y install dnf5-plugins rpm curl gnupg2
+          dnf -y copr enable pdenams/Mirivue-kde
+          repo=copr:copr.fedorainfracloud.org:pdenams:Mirivue-kde
+          expected="mirivue-kde-1.3.0-1.fc$FEDORA.x86_64"
+          work=$(mktemp -d)
+          mkdir -p "$work/packages" "$work/rpmdb"
+          curl --fail --location --retry 2 --max-time 60 https://download.copr.fedorainfracloud.org/results/pdenams/Mirivue-kde/pubkey.gpg -o "$work/pubkey"
+          gpg --batch --show-keys --with-colons "$work/pubkey" | awk -F: '$1=="fpr" {print tolower($10)}' | grep -Fx 7b3470a427ddd51876ffca8184ada4d0b2cca3cb
+          rpmkeys --dbpath "$work/rpmdb" --import "$work/pubkey"
+          dnf --refresh --repo="$repo" repoquery --latest-limit=1 --queryformat '%{name}-%{version}-%{release}.%{arch}' mirivue-kde | grep -Fx "$expected"
+          dnf --repo="$repo" download --destdir="$work/packages" "$expected"
+          package="$work/packages/$expected.rpm"
+          test "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$package")" = "$expected"
+          rpmkeys --dbpath "$work/rpmdb" -Kv "$package" | tee "$work/signature"
+          grep -Ei 'signature.*: OK' "$work/signature"
+          sha256sum "$package"
+          echo "MIRIVUE_COPR_PUBLIC_SIGNED_OK $expected"
