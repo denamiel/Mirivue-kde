@@ -29,7 +29,9 @@ jobs:
           curl --fail --location --retry 2 --max-time 60 https://download.copr.fedorainfracloud.org/results/pdenams/Mirivue-kde/pubkey.gpg -o "$work/pubkey"
           gpg --batch --show-keys --with-colons "$work/pubkey" | awk -F: '$1=="fpr" {print tolower($10)}' | grep -Fx 7b3470a427ddd51876ffca8184ada4d0b2cca3cb
           rpmkeys --dbpath "$work/rpmdb" --import "$work/pubkey"
-          dnf --refresh --repo="$repo" repoquery --latest-limit=1 --queryformat '%{name}-%{version}-%{release}.%{arch}' mirivue-kde | grep -Fx "$expected"
+          dnf --refresh --repo="$repo" repoquery --queryformat '%{name}-%{version}-%{release}.%{arch}' mirivue-kde | tee "$work/all-versions"
+          dnf --repo="$repo" repoquery --latest-limit=1 --queryformat '%{name}-%{version}-%{release}.%{arch}' mirivue-kde | tee "$work/latest"
+          grep -Fx "$expected" "$work/latest"
           dnf --repo="$repo" download --destdir="$work/packages" "$expected"
           package="$work/packages/$expected.rpm"
           test "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$package")" = "$expected"
