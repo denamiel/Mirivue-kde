@@ -8,7 +8,7 @@
   <name>Mirivue KDE</name>
   <summary>Browse, organise and analyse multimedia files</summary>
   <summary xml:lang="fr">Parcourir, organiser et analyser les fichiers multimédias</summary>
-  <developer id="org.pdenams"><name>Pascal Denamiel</name></developer>
+  <developer id="org.pdenams"><name>denamiel</name></developer>
   <description>
     <p>Mirivue is a dual-pane file manager for KDE Plasma with multimedia previews, metadata analysis and native KIO file operations.</p>
     <p xml:lang="fr">Mirivue est un gestionnaire de fichiers à deux panneaux pour KDE Plasma, avec aperçus multimédias, analyse des métadonnées et opérations de fichiers natives KIO.</p>

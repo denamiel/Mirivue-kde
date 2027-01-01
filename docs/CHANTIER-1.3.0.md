@@ -100,7 +100,7 @@ https://github.com/KDE/kio/blob/master/src/core/listjob.cpp
 https://github.com/KDE/kio/blob/master/src/core/directorysizejob.cpp
 Le banc Kubuntu utilise des serveurs SMB et SFTP de boucle locale pour
 vérifier les noms, dossiers cachés, liens, tailles, annulation et résultats
-partiels. Aucun essai ni accès réseau sur les ordinateurs de Pascal.
+partiels. Aucun essai ni accès réseau sur les ordinateurs de denamiel.
 
 Étape 5 validée sur Fedora (trois passes de 885 tests), Arch et Kubuntu :
 les scénarios réels SMB/SFTP vérifient recherche, taille, nombre, annulation

@@ -193,14 +193,14 @@ done
 * Sat Oct 31 2026 Mirivue contributors - 1.0.0-0.196.beta1.3
 - Ship and verify updated installation and publication guides.
 
-* Thu Oct 29 2026 Pascal Denamiel - 1.0.0-0.196.beta1.2
+* Thu Oct 29 2026 denamiel - 1.0.0-0.196.beta1.2
 - Verify upstream KDE REUSE declarations; preserve licensing evidence.
 
-* Thu Oct 29 2026 Pascal Denamiel - 1.0.0-0.196.beta1.2
+* Thu Oct 29 2026 denamiel - 1.0.0-0.196.beta1.2
 - Clarify packaging, icon and metadata licenses; keep unresolved provenance documented.
 
-* Thu Oct 29 2026 Pascal Denamiel - 1.0.0-0.196.beta1.2
+* Thu Oct 29 2026 denamiel - 1.0.0-0.196.beta1.2
 - Include validator as Source1; make SRPM self-contained.
 
-* Thu Oct 29 2026 Pascal Denamiel - 1.0.0-0.195.rc195
+* Thu Oct 29 2026 denamiel - 1.0.0-0.195.rc195
 - Add AppStream metadata and local catalog; avoid blocking GUI smoke test.
