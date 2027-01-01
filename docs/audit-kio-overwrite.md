@@ -36,7 +36,7 @@ pourraient autoriser un écrasement ou une reprise de contenu non
 confirmée. Il offre le renommage (conserver les deux), l'ignorance des
 éléments concernés lorsque KIO le permet, et l'annulation.
 
-Cette restriction conservatoire, retenue par Pascal le 28 décembre 2026,
+Cette restriction conservatoire, retenue par denamiel le 28 décembre 2026,
 concerne aussi les conflits de dossiers :
 le choix de fusion présenté comme un écrasement peut autoriser plusieurs
 opérations sur une arborescence. Elle est appliquée aux destinations

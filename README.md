@@ -123,7 +123,7 @@ Voir [LICENSE](LICENSE), [LICENCES-TIERS.md](LICENCES-TIERS.md), les dossiers
 `LICENSES/` et les notices adjacentes. Les preuves KDE sont dans
 `packaging/preuves-kde/`.
 
-Projet porté par Pascal Denamiel. Les auteurs tiers sont crédités dans leurs
+Projet porté par denamiel. Les auteurs tiers sont crédités dans leurs
 fichiers et notices.
 
 ## Documentation installée
