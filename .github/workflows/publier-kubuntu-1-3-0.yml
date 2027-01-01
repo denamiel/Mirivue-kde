@@ -1,0 +1,66 @@
+name: Publication Kubuntu 26.04 vérifiée — 1.3.0
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publier-kubuntu-1-3-0.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: publication-arch
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Vérifier les contrôles du commit et l’artefact exact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=denamiel/Mirivue-kde
+          sha=d1f75d2506db241d1c3c01491521318e7035f267
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(gh api "repos/$repo/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
+          gh api "repos/$repo/compare/$sha...$GITHUB_SHA" | jq -e '.status == "ahead" and (.files|length == 1) and .files[0].filename == ".github/workflows/publier-kubuntu-1-3-0.yml"'
+          for id in 53049861645 53049861794 53049861773; do
+            gh api "repos/$repo/actions/runs/$id" | jq -e --arg sha "$sha" '.head_sha == $sha and .event == "push" and .head_branch == "main" and .conclusion == "success"'
+          done
+          gh api "repos/$repo/actions/runs/53056410711" | jq -e '.head_sha == "62024c83cb0ca316476556754fa018d45c91dbe0" and .event == "push" and .head_branch == "codex/qualifier-kubuntu-1-3-0" and .conclusion == "success"'
+          gh api "repos/$repo/actions/jobs/164290659715" | jq -e '.run_id == 53056410711 and .conclusion == "success"'
+          gh api "repos/$repo/actions/artifacts/18367626774" | jq -e '.name == "kubuntu-kde-130" and .expired == false and .digest == "sha256:b433536737a54dd586f51ed65633391f2a7e32d98eaedbdb9d6ead655efdc12e" and .workflow_run.id == 53056410711'
+          gh api "repos/$repo/actions/artifacts/18367626774/zip" > package.zip
+          echo 'b433536737a54dd586f51ed65633391f2a7e32d98eaedbdb9d6ead655efdc12e  package.zip' | sha256sum -c
+          test "$(unzip -Z -1 package.zip | LC_ALL=C sort | paste -sd ',' -)" = "SHA256SUMS,mirivue-kde_1.3.0-1_amd64.deb"
+          mkdir dist
+          unzip -q package.zip -d dist
+          cd dist
+          test "$(ls -1 | wc -l)" = 2
+          sha256sum -c SHA256SUMS
+          test "$(dpkg-deb -f mirivue-kde_1.3.0-1_amd64.deb Package)" = mirivue-kde
+          test "$(dpkg-deb -f mirivue-kde_1.3.0-1_amd64.deb Version)" = 1.3.0-1
+          test "$(dpkg-deb -f mirivue-kde_1.3.0-1_amd64.deb Architecture)" = amd64
+      - name: Publier le paquet déjà qualifié sans remplacer une version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha=d1f75d2506db241d1c3c01491521318e7035f267
+          repo=denamiel/Mirivue-kde
+          tag=kubuntu-26.04-deb-v1.3.0-1
+          test "$(gh api "repos/$repo/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
+          if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+            echo "Une publication existe déjà : aucune substitution."
+            exit 1
+          fi
+          gh release create "$tag" --repo "$repo" --target "$sha" --draft --title "Mirivue KDE 1.3.0 pour Kubuntu 26.04 (amd64)" --notes 'Paquet KDE natif pour Kubuntu 26.04 x86-64. Debian 13 fournit une version de KIO trop ancienne. Installer avec sudo apt install ./mirivue-kde_1.3.0-1_amd64.deb. Construction et qualification du paquet exact, migration et retour arrière : https://github.com/denamiel/Mirivue-kde/actions/runs/53056410711. Pour les déplacements NTFS-3G/FUSE et entre volumes, les garde-fous conservent les originaux.'
+          gh release upload "$tag" --repo "$repo" mirivue-kde_1.3.0-1_amd64.deb SHA256SUMS
+          verify=$(mktemp -d)
+          gh release download "$tag" --repo "$repo" --dir "$verify"
+          (cd "$verify"; sha256sum -c SHA256SUMS)
+          cmp SHA256SUMS "$verify/SHA256SUMS"
+          test "$(gh release view "$tag" --repo "$repo" --json targetCommitish --jq .targetCommitish)" = "$sha"
+          gh release edit "$tag" --repo "$repo" --draft=false --latest=false
