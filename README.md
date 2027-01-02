@@ -29,12 +29,14 @@ Ce paquet exige KIO 6.21 ou une version ultérieure. Debian 13 fournit une versi
 
 ## Installer sur Fedora 44 / 45 x86_64
 
-Les RPM sont disponibles sur [COPR pdenams/Mirivue-kde](https://copr.fedorainfracloud.org/coprs/pdenams/Mirivue-kde/).
+Les RPM stables sont disponibles dans le [dépôt COPR commun pdenams/applications](https://copr.fedorainfracloud.org/coprs/pdenams/applications/) (Fedora 44 et 45 x86_64).
 
 ```bash
-sudo dnf copr enable pdenams/Mirivue-kde
+sudo dnf copr enable pdenams/applications
 sudo dnf install mirivue-kde
 ```
+
+Si Mirivue est déjà installé sur Fedora, suivez le [guide de migration Fedora / COPR](https://github.com/denamiel/Mirivue/blob/main/FEDORA.md). Le dépôt historique reste disponible pendant la transition ; les dépôts testing individuels restent distincts.
 
 Lancez **Mirivue KDE** depuis le menu des applications ou avec `mirivue-kde`.
 Pour mettre à jour, utilisez votre gestionnaire de mises à jour ou :
@@ -99,13 +101,10 @@ pas la version actuelle. Les anciens rapports par RC conservent leurs résultats
 et leurs limites ; ils ne constituent pas les instructions d'installation actuelles.
 
 Les [outils Fedora](packaging/fedora/README.md) et le
-[circuit de publication COPR](packaging/fedora/PUBLICATION.md) décrivent le rôle
-de la branche `publication`. Le suivi Pacman utilise, lui, les commits de `main`
+[circuit de publication COPR](packaging/fedora/PUBLICATION.md) décrivent la préparation contrôlée du SRPM et la ref `publication-commun`. Le suivi Pacman utilise, lui, les commits de `main`
 ayant réussi le workflow Arch requis ; il ne dépend pas de cette branche COPR.
 Un tag ou une modification locale ne met pas directement à jour les ordinateurs.
-La fusion d’une nouvelle version dans `main` déclenche sa publication automatique
-après réussite des contrôles du même commit. Une fusion sans augmentation de
-version ne republie aucun paquet
+Pour Fedora, la fusion d’une nouvelle version dans `main` suivie des contrôles du même commit permet de préparer un SRPM pour soumission explicite dans le dépôt commun. Une fusion sans augmentation de version ne republie aucun paquet
 ([publication contrôlée](docs/PUBLICATION-CONTROLEE.md)).
 
 Les constructions Arch et les essais hors écran ne remplacent pas une validation
