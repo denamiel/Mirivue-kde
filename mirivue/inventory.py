@@ -234,7 +234,8 @@ class Inventory:
                     complete = True
                     return
                 if event['event'] != 'items':
-                    raise OSError(event.get('error') or 'Inventaire KIO incomplet')
+                    error_type = PermissionError if event.get('accessDenied') is True else OSError
+                    raise error_type(event.get('error') or 'Inventaire KIO incomplet')
                 yield event['entries']
                 deadline = time.monotonic() + 30
         finally:

@@ -8,6 +8,7 @@
 #include <KCoreDirLister>
 #include <KDirWatch>
 #include <KIO/Job>
+#include <KIO/Global>
 #include <KIO/ListJob>
 #include <QFile>
 #include <QTextStream>
@@ -42,9 +43,9 @@ static QJsonObject serializeItem(const KFileItem &item)
 
 static FILE *protocol = stdout;
 
-static void sendEvent(const QString &id, const QString &event, const QJsonArray &entries = {}, const QString &error = {})
+static void sendEvent(const QString &id, const QString &event, const QJsonArray &entries = {}, const QString &error = {}, bool accessDenied = false)
 {
-    const QJsonObject message{{"id", id}, {"event", event}, {"entries", entries}, {"error", error}};
+    const QJsonObject message{{"id", id}, {"event", event}, {"entries", entries}, {"error", error}, {"accessDenied", accessDenied}};
     const auto bytes = QJsonDocument(message).toJson(QJsonDocument::Compact);
     fprintf(protocol, "%s\n", bytes.constData());
     fflush(protocol);
@@ -346,11 +347,11 @@ public:
                 announceWatchReady(id);
             });
         });
-        auto fail = [=](const QString &reason) {
-            sendEvent(id, "error", {}, reason);
+        auto fail = [=](const QString &reason, bool accessDenied = false) {
+            sendEvent(id, "error", {}, reason, accessDenied);
             release(id);
         };
-        connect(lister, &KCoreDirLister::jobError, this, [=](KIO::Job *job) { fail(job->errorString()); });
+        connect(lister, &KCoreDirLister::jobError, this, [=](KIO::Job *job) { fail(job->errorString(), job->error() == KIO::ERR_ACCESS_DENIED); });
         connect(lister, qOverload<>(&KCoreDirLister::canceled), this, [=] { fail("Listing cancelled"); });
         if (!lister->openUrl(url, KCoreDirLister::Reload) && active.contains(id)) fail("Cannot open URL");
     }

@@ -68,6 +68,12 @@ jobs:
           for suite in gui_actions native_file_management_gui background_close_gui panel_transfers_gui session_edge_cases_gui transfer_selection_gui dolphin_parity_gui remaining_parity_gui context_rename_gui kio_progress_routing_gui transfer_thumbnail_refresh native_kio_transfers_integration native_clipboard_gui c1_h1_h2_regressions ci_validation_guards delete_action_state publication_controlee protection_main; do
             dbus-run-session -- timeout 180 python3 -m unittest discover -s tests -p "test_${suite}.py" -v
           done
+      - name: Refus d’accès réel dans le gestionnaire non privilégié
+        if: matrix.fedora != 'rawhide'
+        run: |
+          dnf -y install shadow-utils util-linux
+          useradd -m mirivue-access-test
+          runuser -u mirivue-access-test -- env QT_QPA_PLATFORM=offscreen MIRIVUE_TEST_UNPRIVILEGED=1 PYTHONPATH="$PWD:$PWD/tests" dbus-run-session -- timeout 120 python3 -m unittest discover -s "$PWD/tests" -p test_protected_directory_gui.py -v
       - name: Annuler une confirmation KDE effectivement visible sous X11
         if: matrix.fedora == '45'
         env:
@@ -185,6 +191,7 @@ jobs:
             cmake -S native -B qualification-native -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIRIVUE_NAVIGATOR_TESTS=ON
             cmake --build qualification-native --parallel 2
             useradd --system --no-create-home --home-dir /nonexistent --shell /sbin/nologin mirivue-testlab
+            useradd --system --no-create-home --home-dir /nonexistent --shell /sbin/nologin mirivue-protected-owner
             groupadd --system testlab-rendu
             usermod -aG testlab-rendu mirivue-testlab
             chgrp testlab-rendu /dev/dri/renderD128
