@@ -67,9 +67,11 @@ restent fournis par KDE/la distribution, sans copie de leurs exécutables.
 
 ## Code natif original sous MIT
 
-Les vingt-sept fichiers suivants portent un en-tête MIT ; les sources Dolphin ne
+Les fichiers suivants portent un en-tête MIT ; les sources Dolphin ne
 sont pas incluses dans cette liste.
 
+- `native/admin-read-window.cpp`
+- `native/admin-read-window.h`
 - `native/clipboard-paste.cpp`
 - `native/clipboard-safe-put.h`
 - `native/desktop-dialogs.cpp`

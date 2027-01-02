@@ -74,6 +74,28 @@ dnf -y --setopt=reposdir=/nonexistent --repofrompath=lab,file://"$media/repo" \
     --setopt=lab.gpgcheck=0 --setopt=install_weak_deps=False install "$media/repo/"*.rpm > /tmp/admin-dnf.log 2>&1 || { tail -n 80 /tmp/admin-dnf.log; exit 1; }
 echo "mirivue_nevra=$(rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' mirivue-kde)"
 rpm -q kio-admin dolphin
+
+# Inspect the actual package-installed service and the session agent, without
+# starting a privileged operation or changing any authorization rule.
+echo '--- service KIO admin et agent installés ---'
+rpm -ql kio-admin | grep -E 'kio-admin-helper|system-services|system.d|policy$'
+cat /usr/share/dbus-1/system-services/org.kde.kio.admin.service
+ls -lZ /usr/libexec/kf6/kio-admin-helper /usr/share/dbus-1/system-services/org.kde.kio.admin.service /usr/share/dbus-1/system.d/org.kde.kio.admin.conf
+systemctl --no-pager status dbus-broker.service polkit.service || true
+dans_session systemctl --user --no-pager status plasma-polkit-agent.service || true
+loginctl list-sessions --no-pager
+loginctl show-session "$sid" -p Type -p Active -p State -p Class -p Leader -p Scope
+echo '--- activation D-Bus avant relecture ---'
+busctl --system --activatable list | grep -F 'org.kde.kio.admin' || true
+# Fedora Live installs the signed package after D-Bus is running. If the
+# normal activation registration is absent, re-read only the existing
+# distribution configuration. This neither bypasses nor grants Polkit.
+if ! busctl --system --activatable list | grep -q '^org\.kde\.kio\.admin[[:space:]]'; then
+    busctl --system call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig
+fi
+echo '--- activation D-Bus après relecture ---'
+busctl --system --activatable list | grep -F 'org.kde.kio.admin'
+
 # Distinct synthetic user owns the protected data; liveuser can see the
 # parent entry but cannot read or traverse the protected directory.
 useradd -M -s /sbin/nologin mirivue-admin-owner
@@ -128,7 +150,18 @@ for _ in {1..45}; do
     sleep 1
 done
 echo "$auth"
-if [ -z "$auth" ]; then windows; cat "$log"; exit 1; fi
+if [ -z "$auth" ]; then
+    windows; cat "$log"
+    echo '--- diagnostic KIO Admin / Polkit ---'
+    busctl --system list | grep -Ei 'kio.admin|PolicyKit' || true
+    journalctl -b --no-pager -u dbus-broker.service -u polkit.service -n 150 || true
+    journalctl -b --no-pager -g 'kio-admin|org.kde.kio.admin|polkit|avc:.*denied' -n 180 || true
+    dans_session journalctl --user -b --no-pager -g 'kio.admin|kio-admin|polkit|Dolphin|dolphin' -n 120 || true
+    for p in $(pgrep -u liveuser -x dolphin || true); do
+        echo "dolphin_pid=$p"; cat "/proc/$p/cgroup" || true
+    done
+    exit 1
+fi
 echo 'admin_polkit=oui'
 jalon admin-polkit 3
 echo 'TESTLAB-ATTENTE-REFUS-POLKIT'
