@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import sys
+import subprocess
 import time
 from unittest.mock import patch
 from PySide6.QtCore import QSettings, QTimer, Qt
@@ -50,22 +51,45 @@ with patch('mirivue.app.mirivue_settings',return_value=settings):
         local_unchanged()
         marker('ADMIN_DENIED_READY')
         QTest.qWait(6500)
-        def answer(button,announce=None,delay=500):
+        def dolphin_pids():
+            result=subprocess.run(['pgrep','-u',str(os.geteuid()),'-x','dolphin'],capture_output=True,check=False,text=True)
+            assert result.returncode in (0,1)
+            return set(result.stdout.split())
+        initial_dolphin=dolphin_pids()
+        def answer(button,announce=None,delay=500,key=None):
+            errors=[]
             def inspect():
                 modal=app.activeModalWidget()
                 if not isinstance(modal,QMessageBox):
                     QTimer.singleShot(100,inspect); return
-                assert modal.defaultButton()==modal.button(QMessageBox.StandardButton.No)
-                if announce: marker(announce)
-                QTimer.singleShot(delay,modal,lambda:QTest.mouseClick(modal.button(button),Qt.MouseButton.LeftButton))
+                try:
+                    yes=modal.button(QMessageBox.StandardButton.Yes)
+                    no=modal.button(QMessageBox.StandardButton.No)
+                    marker(f'ADMIN_WARNING_DEFAULT no={no.isDefault()} yes={yes.isDefault()} focus_no={no.hasFocus()} escape_no={modal.escapeButton()==no}')
+                    assert modal.defaultButton()==no and no.isDefault() and not yes.isDefault()
+                    assert modal.escapeButton()==no and no.hasFocus()
+                    if announce: marker(announce)
+                    def respond():
+                        if key is not None: QTest.keyClick(modal,key)
+                        else: QTest.mouseClick(modal.button(button),Qt.MouseButton.LeftButton)
+                    QTimer.singleShot(delay,modal,respond)
+                except BaseException as exc:
+                    errors.append(exc)
+                    modal.reject()
             QTimer.singleShot(100,inspect)
-        answer(QMessageBox.StandardButton.No,'ADMIN_WARNING_NO_READY',5000)
-        QTest.mouseClick(left.admin_button,Qt.MouseButton.LeftButton)
+            QTest.mouseClick(left.admin_button,Qt.MouseButton.LeftButton)
+            assert not errors,repr(errors)
+        answer(QMessageBox.StandardButton.No,'ADMIN_WARNING_NO_READY',5000,key=Qt.Key.Key_Return)
         local_unchanged()
+        QTest.qWait(900)
+        assert dolphin_pids()==initial_dolphin
+        answer(QMessageBox.StandardButton.No,key=Qt.Key.Key_Escape)
+        local_unchanged()
+        QTest.qWait(900)
+        assert dolphin_pids()==initial_dolphin
         marker('ADMIN_LOCAL_REFUSAL_OK')
         QTest.qWait(2500)
         answer(QMessageBox.StandardButton.Yes)
-        QTest.mouseClick(left.admin_button,Qt.MouseButton.LeftButton)
         marker('ADMIN_DOLPHIN_REQUESTED')
         wait(lambda:(base/'cancelled').exists(),100)
         local_unchanged()

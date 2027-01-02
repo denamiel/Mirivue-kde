@@ -1,0 +1,203 @@
+name: Démarrage du lecteur administratif dans Plasma réel
+on:
+  push:
+    branches: [codex/kio-admin-lecture-isolee]
+permissions:
+  contents: read
+jobs:
+  rpm:
+    name: RPM KDE Fedora ${{ matrix.fedora }}
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.experimental }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - fedora: '45'
+            experimental: false
+    container: fedora:${{ matrix.fedora }}
+    steps:
+      - name: Préparer Fedora
+        run: dnf -y install git rpm-build python3 dnf5-plugins xorg-x11-server-Xvfb xorg-x11-xauth xdotool dbus-daemon python3-pyyaml python3-rpm
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Construire le RPM avec ses contrôles natifs
+        run: |
+          chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
+          dnf -y builddep packaging/fedora/mirivue-kde.spec
+          bash packaging/fedora/Preparer-Sources.sh
+          rpmbuild -ba --define "_sourcedir $PWD/packaging/fedora" --define "_rpmdir $PWD/dist/rpms" --define "_srcrpmdir $PWD/dist/srpms" --define "_smp_build_ncpus 2" packaging/fedora/mirivue-kde.spec
+      - name: Installer le paquet minimal qui fournit le worker desktop
+        run: |
+          dnf -y --setopt=install_weak_deps=False install plasma-workspace-libs
+          test -f /usr/lib64/qt6/plugins/kf6/kio/desktop.so
+      - name: Installer et vérifier les guides et le lancement
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          dnf -y --setopt=tsflags= install dist/rpms/x86_64/*.rpm
+          test "$(rpm -q --qf '%{RELEASE}' mirivue-kde)" = "$(rpmspec -q --srpm --qf '%{RELEASE}' packaging/fedora/mirivue-kde.spec)"
+          for document in README.md LISEZ-MOI-KDE.txt packaging/README.md packaging/fedora/PUBLICATION.md; do
+            cmp "$document" "/usr/share/doc/mirivue-kde/$document"
+          done
+          python3 packaging/check_python_runtime.py
+          cd /tmp
+          mirivue-kde --version
+          dbus-run-session -- timeout 45 mirivue-kde --smoke-test
+      - name: Régressions graphiques transferts, fermeture et sessions
+        env:
+          QT_QPA_PLATFORM: offscreen
+          MIRIVUE_TEST_PRIVATE_TMPFS: "1"
+          MIRIVUE_TEST_DESKTOP_WORKER: "1"
+        run: |
+          mkdir -p tools
+          cp -a /usr/lib64/mirivue-kde/tools/. tools/
+          export XDG_STATE_HOME="$(mktemp -d)"
+          export XDG_CONFIG_HOME="$(mktemp -d)"
+          export PYTHONPATH="$PWD:$PWD/tests"
+          for suite in gui_actions native_file_management_gui background_close_gui panel_transfers_gui session_edge_cases_gui transfer_selection_gui dolphin_parity_gui remaining_parity_gui context_rename_gui kio_progress_routing_gui transfer_thumbnail_refresh native_kio_transfers_integration native_clipboard_gui c1_h1_h2_regressions ci_validation_guards delete_action_state publication_controlee protection_main; do
+            dbus-run-session -- timeout 180 python3 -m unittest discover -s tests -p "test_${suite}.py" -v
+          done
+      - name: Refus d’accès réel dans le gestionnaire non privilégié
+        if: matrix.fedora != 'rawhide'
+        run: |
+          dnf -y install shadow-utils util-linux
+          useradd -m mirivue-access-test
+          runuser -u mirivue-access-test -- env QT_QPA_PLATFORM=offscreen MIRIVUE_TEST_UNPRIVILEGED=1 PYTHONPATH="$PWD:$PWD/tests" dbus-run-session -- timeout 120 python3 -m unittest discover -s "$PWD/tests" -p test_protected_directory_gui.py -v
+          runuser -u mirivue-access-test -- env QT_QPA_PLATFORM=offscreen MIRIVUE_TEST_UNPRIVILEGED=1 PYTHONPATH="$PWD:$PWD/tests" dbus-run-session -- timeout 60 python3 -m unittest discover -s "$PWD/tests" -p test_admin_boundary.py -v
+      - name: Annuler une confirmation KDE effectivement visible sous X11
+        if: matrix.fedora == '45'
+        env:
+          QT_QPA_PLATFORM: xcb
+          MIRIVUE_CONFIRMATION_VISIBLE: '1'
+        run: |
+          export PYTHONPATH="$PWD:$PWD/tests"
+          xvfb-run -a dbus-run-session -- timeout 90 python3 -m unittest discover -s tests -p test_c1_h1_h2_regressions.py -k TestACancellationKeepsService -v
+      - name: Menu natif Corbeille sans sélection préalable (état KDE périmé)
+        if: matrix.fedora == '45'
+        env:
+          QT_QPA_PLATFORM: xcb
+          LANGUAGE: en
+          LC_ALL: C.UTF-8
+        run: |
+          set -euo pipefail
+          export PYTHONPATH="$PWD"
+          for scenario in nonempty empty; do
+            root=$(mktemp -d /tmp/mirivue-trash-menu-XXXXXX)
+            export MIRIVUE_TEST_TRASH_ROOT="$root"
+            export HOME="$root/home" XDG_CONFIG_HOME="$root/config"
+            export XDG_DATA_HOME="$root/data" XDG_CACHE_HOME="$root/cache"
+            export XDG_STATE_HOME="$root/state" XDG_RUNTIME_DIR="$root/runtime"
+            mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
+            mkdir -m 700 "$XDG_RUNTIME_DIR"
+            xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- timeout 60 python3 packaging/verify-trash-places.py "$scenario"
+          done
+      - name: Mise à jour et retour arrière depuis le RPM bêta 6 publié
+        if: matrix.fedora == '45'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -euo pipefail
+          validation_dir=$(mktemp -d /tmp/mirivue-rpm-cycle-XXXXXX)
+          export HOME="$validation_dir/home" XDG_CONFIG_HOME="$validation_dir/config"
+          export XDG_DATA_HOME="$validation_dir/data" XDG_STATE_HOME="$validation_dir/state" XDG_CACHE_HOME="$validation_dir/cache"
+          mkdir -p "$HOME" "$XDG_CONFIG_HOME/pdenams" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME"
+          printf '[General]\nstable-audit=preserver\n' > "$XDG_CONFIG_HOME/pdenams/Mirivue.conf"
+          printf 'données utilisateur de test\n' > "$HOME/temoin.txt"
+          sha256sum "$HOME/temoin.txt" > "$validation_dir/temoin.sha256"
+          python3 - "$validation_dir/baseline.rpm" <<'PYTHON'
+          import hashlib, pathlib, sys, urllib.request
+          url = 'https://download.copr.fedorainfracloud.org/results/pdenams/Mirivue-kde/fedora-45-x86_64/Packages/m/mirivue-kde-1.0.0-0.201.beta6.1.fc45.x86_64.rpm'
+          data = urllib.request.urlopen(url, timeout=60).read()
+          assert hashlib.sha256(data).hexdigest() == 'e0bd6710ed3f28fb74210bc98f6e3c12f06c8b388d8f6b24edb3149a65ace4be'
+          pathlib.Path(sys.argv[1]).write_bytes(data)
+          PYTHON
+          candidate=$(find "$PWD/dist/rpms/x86_64" -name 'mirivue-kde-[0-9]*.rpm' -print)
+          test -f "$candidate"
+          for phase in baseline candidate rollback reinstall; do
+            case "$phase" in
+              baseline|rollback) dnf -y downgrade "$validation_dir/baseline.rpm"; expected=0.201.beta6.1.fc45 ;;
+              candidate|reinstall) dnf -y upgrade "$candidate"; expected=$(rpm -qp --qf '%{RELEASE}' "$candidate") ;;
+            esac
+            test "$(rpm -q --qf '%{RELEASE}' mirivue-kde)" = "$expected"
+            mirivue-kde --version
+            dbus-run-session -- timeout 45 mirivue-kde --smoke-test
+            sha256sum -c "$validation_dir/temoin.sha256"
+            grep -q '^stable-audit=preserver$' "$XDG_CONFIG_HOME/pdenams/Mirivue.conf"
+            echo "cycle-rpm: $phase réussi ($expected)"
+          done
+      - name: Migration depuis 1.2.1 et RC3 signés, retour arrière
+        if: matrix.fedora == '45' && github.head_ref == 'codex/qualification-1-3-0-finale'
+        run: |
+          dnf -y install curl
+          candidates=(dist/rpms/x86_64/mirivue-kde-[0-9]*.rpm)
+          test "${#candidates[@]}" = 1
+          bash packaging/qualifier_migrations_13.sh rpm "${candidates[0]}"
+      - name: Signaler une incompatibilité de développement
+        if: failure() && matrix.experimental
+        run: echo 'Rawhide a échoué. Examiner les dépendances et les tests avant la prochaine migration ; aucun paquet Rawhide n’est publié.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: success() && !matrix.experimental
+        with:
+          name: rpm-kde-fedora-${{ matrix.fedora }}
+          path: dist/rpms/x86_64/*.rpm
+          if-no-files-found: error
+
+
+  admin-polkit-vm:
+    name: Lecteur administratif — démarrage Wayland sans autorisation
+    needs: rpm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: État KVM
+        run: stat -c '%n %a %U:%G' /dev/kvm > "$RUNNER_TEMP/admin-kvm-before.txt"
+      - uses: actions/cache@v4
+        with:
+          path: ~/iso-cache
+          key: iso-${{ hashFiles('tests/testlab/plasma_vm/image.env') }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: rpm-kde-fedora-45
+          path: rpm-commit
+      - name: ISO Fedora KDE officielle et dépendances signées
+        run: |
+          set -euo pipefail
+          tests/testlab/plasma_vm/recuperer_image.sh ~/iso-cache
+          . tests/testlab/plasma_vm/image.env
+          MIRIVUE_ADMIN_FIXTURE=1 tests/testlab/plasma_vm/preparer_depot.sh ~/iso-cache/"$ISO_NOM" "$PWD/rpm-commit" "$PWD/admin-depot" 2>&1 | tee admin-depot.log
+      - name: Vérifier démarrage sans requête administrative
+        run: |
+          set -euo pipefail
+          mkdir -p admin-artefacts
+          tests/testlab/plasma_vm/conteneur.sh tests/testlab/plasma_vm/sonde_kvm.sh admin-artefacts/sonde-kvm.json
+          . tests/testlab/plasma_vm/image.env
+          tests/testlab/plasma_vm/conteneur.sh python3 tests/testlab/plasma_vm/pilote-reader-idle.py \
+            --iso ~/iso-cache/"$ISO_NOM" --artefacts admin-artefacts --paquets "$PWD/admin-depot/repo" \
+            --attendu "$PWD/admin-depot/attendu.json" --memoire 12G --delai 1500 --admin
+      - name: Nettoyage et permissions KVM
+        if: always()
+        run: |
+          mkdir -p admin-artefacts
+          sudo chown -R "$(id -u):$(id -g)" admin-artefacts
+          stat -c '%n %a %U:%G' /dev/kvm > "$RUNNER_TEMP/admin-kvm-after.txt"
+          cmp "$RUNNER_TEMP/admin-kvm-before.txt" "$RUNNER_TEMP/admin-kvm-after.txt"
+          if pgrep -af '(^|/)qemu-system-x86_64( |$)'; then exit 1; fi
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: admin-reader-idle-wayland
+          path: |
+            admin-artefacts/
+            admin-depot.log
+            admin-depot/attendu.json
+          if-no-files-found: warn
+          retention-days: 7

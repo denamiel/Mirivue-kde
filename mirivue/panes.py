@@ -1776,10 +1776,30 @@ class PaneMixin:
                 or not getattr(self.worker, 'listing_failed', False)
                 or not getattr(self.worker, 'access_denied', False)):
             return
-        answer = QMessageBox.warning(self, tr('Accès administrateur'),
-            tr('Dolphin ouvrira ce dossier avec les autorisations du système KDE. Les opérations administratives peuvent modifier ou supprimer les fichiers du système. Mirivue reste sans privilèges. Continuer ?'),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
-        if answer != QMessageBox.StandardButton.Yes or pane is not self.bound_pane or folder != self.folder:
+        # KDE platform dialogs can choose their own default (observed Yes in
+        # the real Wayland session despite the static warning default No).
+        # Keep the local, themed Qt widget and explicitly refuse on Return/Escape.
+        warning = QMessageBox(self)
+        warning.setOption(QMessageBox.Option.DontUseNativeDialog)
+        warning.setIcon(QMessageBox.Icon.Warning)
+        warning.setWindowTitle(tr('Accès administrateur'))
+        warning.setText(tr('Dolphin ouvrira ce dossier avec les autorisations du système KDE. Les opérations administratives peuvent modifier ou supprimer les fichiers du système. Mirivue reste sans privilèges. Continuer ?'))
+        warning.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        yes = warning.button(QMessageBox.StandardButton.Yes)
+        no = warning.button(QMessageBox.StandardButton.No)
+        yes.setAutoDefault(False)
+        yes.setDefault(False)
+        warning.setDefaultButton(QMessageBox.StandardButton.No)
+        warning.setEscapeButton(QMessageBox.StandardButton.No)
+        no.setFocus()
+        warning.exec()
+        confirmed = warning.clickedButton() == yes
+        warning.deleteLater()
+        if not confirmed or pane is not self.bound_pane or folder != self.folder:
+            return
+        if (self.scanning or self.search_active or pane.admin_probe_folder != folder
+                or pane.admin_button.isHidden() or not getattr(self.worker, 'listing_failed', False)
+                or not getattr(self.worker, 'access_denied', False)):
             return
         helper = services.tool_path('mirivue-kio-open')
         if not helper:
