@@ -563,15 +563,23 @@ jobs:
         with:
           persist-credentials: false
       - name: Tester les refus de publication et l’identité des sources
-        run: python3 -m unittest discover -s tests -p test_automatic_release.py -v
+        run: |
+          python3 -m unittest discover -s tests -p test_automatic_release.py -v
+          python3 -m unittest discover -s tests -p test_stable_floor.py -v
+          GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/1/merge COPR_COMMON_ENABLED=true GITHUB_OUTPUT="$RUNNER_TEMP/plan-pr" python3 packaging/plan_rpm_publication.py
+          grep -Fx 'publish=false' "$RUNNER_TEMP/plan-pr"
+          GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main COPR_COMMON_ENABLED=false GITHUB_OUTPUT="$RUNNER_TEMP/plan-disabled" python3 packaging/plan_rpm_publication.py
+          grep -Fx 'publish=false' "$RUNNER_TEMP/plan-disabled"
       - id: plan
+        env:
+          COPR_COMMON_ENABLED: ${{ vars.COPR_COMMON_ENABLED }}
         run: python3 packaging/plan_rpm_publication.py
 
   publish:
     name: Publier dans COPR après les contrôles obligatoires
     # A merged, increasing version is the publication decision. Every stable
     # qualification must succeed; PRs and scheduled checks cannot publish.
-    if: github.ref == 'refs/heads/main' && needs.publication-plan.outputs.publish == 'true'
+    if: github.ref == 'refs/heads/main' && vars.COPR_COMMON_ENABLED == 'true' && needs.publication-plan.outputs.publish == 'true'
     needs: [publication-plan, rpm, python, testlab, testlab-wayland, qualification-complete, plasma-vm, medias-session, fichiers-images]
     runs-on: ubuntu-latest
     environment: publication-copr
@@ -589,24 +597,25 @@ jobs:
         env:
           TESTED_COMMIT: ${{ github.sha }}
         run: |
-          git fetch origin main publication
+          git fetch origin main publication-commun
           # A newer main commit must pass its own checks before publication.
           if [ "$(git rev-parse origin/main)" != "$TESTED_COMMIT" ]; then
             echo 'Une version plus récente attend sa propre validation.'
             echo 'verify=false' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ "$(git rev-parse origin/publication)" = "$TESTED_COMMIT" ]; then
+          if [ "$(git rev-parse origin/publication-commun)" = "$TESTED_COMMIT" ]; then
             echo 'Publication déjà avancée vers ce commit ; reprise de sa vérification.'
             echo 'verify=true' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git merge-base --is-ancestor origin/publication "$TESTED_COMMIT"
+          git merge-base --is-ancestor origin/publication-commun "$TESTED_COMMIT"
           # Refuse an equal or lower RPM Epoch:Version-Release (rpmvercmp).
-          git show origin/publication:packaging/fedora/mirivue-kde.spec > "$RUNNER_TEMP/publie.spec"
+          git show origin/publication-commun:packaging/fedora/mirivue-kde.spec > "$RUNNER_TEMP/publie.spec"
           git show "$TESTED_COMMIT:packaging/fedora/mirivue-kde.spec" > "$RUNNER_TEMP/candidat.spec"
           python3 packaging/fedora/verifier-revision-publication.py "$RUNNER_TEMP/publie.spec" "$RUNNER_TEMP/candidat.spec"
-          git push origin "$TESTED_COMMIT:refs/heads/publication"
+          python3 packaging/fedora/stable_floor.py mirivue-kde "$RUNNER_TEMP/candidat.spec" --published-spec "$RUNNER_TEMP/publie.spec" --require-new
+          git push origin "$TESTED_COMMIT:refs/heads/publication-commun"
           echo 'verify=true' >> "$GITHUB_OUTPUT"
       - name: Préparer la vérification du SRPM public
         if: steps.advance.outputs.verify == 'true'

@@ -61,9 +61,14 @@ def main():
     spec.loader.exec_module(guard)
     _, version, release = guard.spec_evr(Path('packaging/fedora/mirivue-kde.spec').read_text())
     expected = version + '-' + release
+    floor_spec = importlib.util.spec_from_file_location('stable_floor', Path(__file__).parent / 'fedora/stable_floor.py')
+    floor = importlib.util.module_from_spec(floor_spec); floor_spec.loader.exec_module(floor)
     for _ in range(60):
-        builds = api('build/list/?ownername=pdenams&projectname=Mirivue-kde&limit=10')['items']
-        matching = [b for b in builds if (b.get('source_package') or {}).get('version') == expected]
+        builds = api('build/list/?ownername=pdenams&projectname=applications&packagename=mirivue-kde&limit=100')['items']
+        matching = [b for b in builds if b.get('ownername')=='pdenams' and b.get('projectname')=='applications'
+                    and (b.get('source_package') or {}).get('name')=='mirivue-kde'
+                    and (b.get('source_package') or {}).get('version')
+                    and floor.version_label(b['source_package']['version']) == ('0',version,release)]
         if matching:
             build = max(matching, key=lambda b: b['id'])
             states = {b['name']: b['state'] for b in api(f"build-chroot/list/?build_id={build['id']}")['items']}

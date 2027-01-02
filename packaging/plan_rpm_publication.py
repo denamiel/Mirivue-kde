@@ -23,10 +23,16 @@ def main():
     from stable_channel import stable_version
     publish = False
     if (os.environ.get('GITHUB_EVENT_NAME') in ('push', 'workflow_dispatch')
-            and os.environ.get('GITHUB_REF') == 'refs/heads/main' and stable_version(Path.cwd())):
-        subprocess.run(['git', 'fetch', 'origin', 'publication'], check=True)
+            and os.environ.get('GITHUB_REF') == 'refs/heads/main'
+            and os.environ.get('COPR_COMMON_ENABLED') == 'true' and stable_version(Path.cwd())):
+        subprocess.run(['git', 'fetch', 'origin', 'publication-commun'], check=True)
         published = subprocess.check_output(['git', 'show', 'FETCH_HEAD:packaging/fedora/mirivue-kde.spec'], text=True)
-        publish = decision(published, Path('packaging/fedora/mirivue-kde.spec').read_text())
+        candidate = Path('packaging/fedora/mirivue-kde.spec').read_text()
+        if decision(published, candidate):
+            spec = importlib.util.spec_from_file_location('stable_floor', Path(__file__).parent / 'fedora/stable_floor.py')
+            gate = importlib.util.module_from_spec(spec); spec.loader.exec_module(gate)
+            publish, floor = gate.plan('mirivue-kde', gate.rpm.spec_evr(candidate), gate.rpm.spec_evr(published))
+            print('Shared COPR floor: ' + floor)
     print('New RPM revision: ' + str(publish).lower())
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         output.write('publish=' + str(publish).lower() + '\n')
