@@ -333,6 +333,8 @@ class Scanner(QThread):
         self.cancelled = False
         self.network_mount = False
         self.skip_embed_paths = set()
+        self.listing_failed = False
+        self.access_denied = False
 
     def cancel(self):
         self.cancelled = True
@@ -408,6 +410,19 @@ class Scanner(QThread):
             return
         except Exception as error:
             if not self.isInterruptionRequested():
+                self.listing_failed = True
+                # A KIO listing error is not an empty directory. KIO's file
+                # worker may report CANNOT_ENTER_DIRECTORY rather than
+                # ACCESS_DENIED; determine the local reason without elevation.
+                self.access_denied = isinstance(error, PermissionError)
+                if not self.access_denied and isinstance(error, OSError):
+                    try:
+                        with os.scandir(self.folder):
+                            pass
+                    except PermissionError:
+                        self.access_denied = True
+                    except OSError:
+                        pass
                 self.notice.emit(str(error))
 
 
@@ -421,6 +436,8 @@ class KioScanner(QThread):
         self.location = str(location)
         self.show_hidden = show_hidden
         self.cancelled = False
+        self.listing_failed = False
+        self.access_denied = False
 
     def cancel(self):
         self.cancelled = True
@@ -438,9 +455,11 @@ class KioScanner(QThread):
             else:
                 for batch in services.inventory_batches(self.location, self.isInterruptionRequested, self.watch):
                     self.publish(batch)
-        except OSError:
+        except OSError as error:
             if not self.isInterruptionRequested():
-                self.notice.emit(tr('Impossible de lire cet emplacement.'))
+                self.listing_failed = True
+                self.access_denied = isinstance(error, PermissionError)
+                self.notice.emit(str(error) or tr('Impossible de lire cet emplacement.'))
 
     def publish(self, entries):
         rows = []
@@ -4016,6 +4035,9 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
             message = tr('Chargement du dossier…')
         elif self.model.rows:
             message = ''
+        elif isinstance(self.worker, (Scanner, KioScanner)) and self.worker.listing_failed:
+            message = (tr('Autorisation requise pour entrer dans ce dossier.')
+                       if self.worker.access_denied else tr('Impossible de lire ce dossier.'))
         elif self.search_active:
             message = tr('Aucun résultat dans ce dossier et ses sous-dossiers.')
         else:
@@ -4332,7 +4354,7 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         self.scanning = False
         # run_in_pane copies the final scanning flag back after this callback.
         # Do not depend on start_folder_sizes, which skips leaf directories.
-        if isinstance(self.worker, (Scanner, KioScanner)) and not self.worker.cancelled:
+        if isinstance(self.worker, (Scanner, KioScanner)) and not self.worker.cancelled and not self.worker.listing_failed:
             QTimer.singleShot(0, self.watch_visible_directories)
         self.update_empty_state()
         self.update_pane_titles()
@@ -5590,7 +5612,10 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
     def show_errors(self):
         box = QMessageBox(self)
         box.setWindowTitle(tr('Rapport d’erreurs'))
-        box.setText(tr('Les fichiers concernés restent visibles dans le tableau.'))
+        if isinstance(self.worker, (Scanner, KioScanner)) and self.worker.listing_failed:
+            box.setText(tr('Le contenu du dossier n’a pas pu être lu intégralement.'))
+        else:
+            box.setText(tr('Les fichiers concernés restent visibles dans le tableau.'))
         box.setDetailedText(tr('\n').join(self.notices + [trf('\x1f0\x1f: \x1f1\x1f\n\x1f2\x1f', r.path, explain_error(r.error or r.bitrate_error or r.validation_error), r.error or r.bitrate_error or r.validation_error) for r in self.model.rows if r.error or r.bitrate_error or r.validation_error]))
         box.exec()
 
