@@ -2,7 +2,7 @@
 
 ## Références de version
 
-Version stable distribuée : **1.3.0-1** (`Version: 1.3.0` et `Release: 1%{?dist}`). Le [build COPR 11635192](https://copr.fedorainfracloud.org/coprs/pdenams/Mirivue-kde/build/11635192/) a réussi sur Fedora 44 et 45 ; les paquets publics et leurs signatures ont été vérifiés. La publication du 31 décembre 2026 a également été qualifiée sur Arch/CachyOS et Kubuntu 26.04. Les deux plans automatiques
+Version stable distribuée : **1.3.0-4** dans le [dépôt COPR commun](https://copr.fedorainfracloud.org/coprs/pdenams/applications/build/11649197/), Fedora 44 et 45 x86_64. Le [dépôt historique](https://copr.fedorainfracloud.org/coprs/pdenams/Mirivue-kde/build/11649200/) propose 1.3.0-2.1 ; ses paquets et les paquets du dépôt commun ont été vérifiés avec leurs signatures. Suivre le [guide de migration](https://github.com/denamiel/Mirivue/blob/main/FEDORA.md). La prochaine révision Fedora de la même version devra être strictement supérieure à 4. Le circuit automatique décrit ci-dessous reste celui du dépôt historique jusqu'à qualification et bascule du nouveau circuit. La publication du 31 décembre 2026 a également été qualifiée sur Arch/CachyOS et Kubuntu 26.04. Les deux plans automatiques
 refusent toujours les préversions, même si un seul marqueur reste en développement.
 La RC2 a été distribuée séparément dans COPR Mirivue-kde-testing.
 Les révisions précédentes `0.196.beta1.1` et `0.196.beta1.2` sont historiques.

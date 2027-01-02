@@ -21,7 +21,9 @@ La portée des contrôles et leurs limites sont décrites dans [la qualification
    sudo apt install ./mirivue-kde_1.3.0-1_amd64.deb
    ```
 
-3. Lancez **Mirivue KDE** depuis le menu des applications ou avec `mirivue-kde`.
+3. Si Mirivue est déjà installé, suivez le [guide de migration Fedora / COPR](https://github.com/denamiel/Mirivue/blob/main/FEDORA.md). Le dépôt historique reste disponible pendant la transition ; les dépôts testing individuels restent distincts.
+
+Lancez **Mirivue KDE** depuis le menu des applications ou avec `mirivue-kde`.
 
 Pour mettre à jour, téléchargez le nouveau `.deb` depuis les [Releases GitHub](https://github.com/denamiel/Mirivue-kde/releases) et installez-le de la même façon. La [page de publication du paquet](https://github.com/denamiel/Mirivue-kde/releases/tag/kubuntu-26.04-deb-v1.3.0-1) contient aussi sa somme SHA-256.
 
@@ -29,10 +31,10 @@ Ce paquet exige KIO 6.21 ou une version ultérieure. Debian 13 fournit une versi
 
 ## Installer sur Fedora 44 / 45 x86_64
 
-Les RPM sont disponibles sur [COPR pdenams/Mirivue-kde](https://copr.fedorainfracloud.org/coprs/pdenams/Mirivue-kde/).
+Les RPM stables sont disponibles dans le [dépôt COPR commun pdenams/applications](https://copr.fedorainfracloud.org/coprs/pdenams/applications/) (Fedora 44 et 45 x86_64).
 
 ```bash
-sudo dnf copr enable pdenams/Mirivue-kde
+sudo dnf copr enable pdenams/applications
 sudo dnf install mirivue-kde
 ```
 
