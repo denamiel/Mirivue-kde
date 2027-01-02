@@ -96,19 +96,32 @@ printf 'liveuser:mirivuefixture2027\n' | chpasswd
 pkaction --action-id org.kde.kio.admin.commands --verbose
 if pgrep -u liveuser -x plasma-welcome >/dev/null; then pkill -TERM -u liveuser -x plasma-welcome || true; fi
 sleep 3
-mapfile -d '' -t env_session < /proc/$(proc_pid plasmashell)/environ
-env_app=()
-for v in "${env_session[@]}"; do case $v in DISPLAY=*|XAUTHORITY=*|QT_QPA_PLATFORM=*) ;; *) env_app+=("$v");; esac; done
-# Startup of the isolated reader must never initiate authorization.
+# The previous idle launch proved the native UI. Launch the interactive
+# reader from the true graphical desktop; the ordinary runuser path in the
+# serial getty created another logind session with no graphical Polkit agent.
 helper=/usr/lib64/mirivue-kde/tools/mirivue-kio-open
 test -x "$helper"
 private="$base/private-xdg"
 dans_session mkdir -m 700 -p "$private/cache" "$private/config" "$private/data"
-log=/tmp/admin-reader.log
-printf '%s' "$foreign" | runuser -u liveuser -- env -i "${env_app[@]}" \
-    XDG_CACHE_HOME="$private/cache" XDG_CONFIG_HOME="$private/config" XDG_DATA_HOME="$private/data" \
-    "$helper" --admin-read-only > "$log" 2>&1 &
-launcher=$!
+log="$base/admin-reader.log"
+cat >/tmp/mirivueadminreader <<'READER'
+#!/bin/bash
+set -u
+base=/home/liveuser/mirivue-admin-fixture
+[[ "$(id -u)" != 0 && "${XDG_SESSION_TYPE:-}" == wayland ]] || exit 2
+unset DISPLAY XAUTHORITY
+export QT_QPA_PLATFORM=wayland
+export XDG_CACHE_HOME="$base/private-xdg/cache"
+export XDG_CONFIG_HOME="$base/private-xdg/config"
+export XDG_DATA_HOME="$base/private-xdg/data"
+code=0
+printf '%s' '/home/mirivue-admin-fixture #?%é' |
+  /usr/lib64/mirivue-kde/tools/mirivue-kio-open --admin-read-only > "$base/admin-reader.log" 2>&1 || code=$?
+echo "$code" > "$base/reader-exit"
+exit "$code"
+READER
+chmod 755 /tmp/mirivueadminreader
+echo 'TESTLAB-ATTENTE-LANCEMENT-LECTEUR'
 reader_pid=''
 for _ in {1..40}; do
     reader_pid=$(pgrep -u liveuser -f "^$helper --admin-read-only$" | head -n1 || true)
@@ -117,6 +130,9 @@ for _ in {1..40}; do
 done
 test -n "$reader_pid" || { cat "$log"; exit 1; }
 test "$(stat -c %u /proc/$reader_pid)" = "$uid"
+cat "/proc/$reader_pid/cgroup"
+if grep -Eq 'session-[0-9]+\.scope' "/proc/$reader_pid/cgroup" && ! grep -Fq "session-$sid.scope" "/proc/$reader_pid/cgroup"; then exit 1; fi
+echo 'reader_desktop_launch=oui'
 grep -q libqwayland /proc/$reader_pid/maps
 if grep -q libqxcb.so /proc/$reader_pid/maps; then exit 1; fi
 # Do not operate the reader before the real window has been captured.
@@ -142,11 +158,49 @@ dans_session pkcheck --action-id org.kde.kio.admin.commands --process "$reader_p
 case "$code" in 1|2) ;; *) echo "Unexpected authorization: $code"; exit 1;; esac
 echo 'reader_idle_no_auth=oui'
 jalon admin-reader-idle 5
-# Stop the own fixture process, not a real user application. This is a startup
-# qualification only; a subsequent test will close using the actual UI.
-kill -TERM "$reader_pid"
-wait "$launcher" || true
+# From the previous native idle screenshot, the first button lies at
+# +87,+166 in the 742×490 frame. Use only a verified KWin geometry and
+# capture a real button gesture; the host refuses changed layout.
+geometry=$(windows | grep "^TESTLAB-GEOM pid=$reader_pid " | head -n1)
+test -n "$geometry"
+echo "$geometry"
+echo 'TESTLAB-ATTENTE-LECTURE'
+auth=''
+for _ in {1..45}; do
+    auth=$(windows | grep '^TESTLAB-WIN ' | grep -Ei 'class=[^ ]*(polkit|authentication)' | head -n1 || true)
+    [ -n "$auth" ] && break
+    sleep 1
+done
+if [ -z "$auth" ]; then
+    windows; cat "$log"
+    busctl --system list | grep -Ei 'kio.admin|PolicyKit' || true
+    journalctl -b --no-pager -g 'kio-admin|org.kde.kio.admin|polkit|avc:.*denied' -n 100 || true
+    exit 1
+fi
+echo "$auth"
+echo 'reader_polkit=oui'
+jalon admin-reader-polkit 3
+echo 'TESTLAB-ATTENTE-REFUS-POLKIT'
+for _ in {1..30}; do
+    auth=$(windows | grep '^TESTLAB-WIN ' | grep -Ei 'class=[^ ]*(polkit|authentication)' | head -n1 || true)
+    [ -z "$auth" ] && break
+    sleep 1
+done
+test -z "$auth"
+echo 'reader_cancelled=oui'
+code=0
+dans_session pkcheck --action-id org.kde.kio.admin.commands --process "$reader_pid" || code=$?
+case "$code" in 1|2) ;; *) echo "Unexpected authorization: $code"; exit 1;; esac
+echo 'reader_cancel_no_auth=oui'
+jalon admin-reader-cancelled 5
+geometry=$(windows | grep "^TESTLAB-GEOM pid=$reader_pid " | head -n1)
+test -n "$geometry"
+echo "$geometry"
+echo 'TESTLAB-ATTENTE-FERMETURE-LECTEUR'
+for _ in {1..30}; do [[ -s "$base/reader-exit" ]] && break; sleep 1; done
+test "$(cat "$base/reader-exit")" = 0
 test ! -e /proc/"$reader_pid"
+echo 'reader_close_normal=oui'
 cat "$log"
 if grep -R -a -F -- "$foreign" "$private" 2>/dev/null; then echo 'Administrative path persisted'; exit 1; fi
 echo 'reader_no_path_persisted=oui'

@@ -35,6 +35,9 @@ def fenetres(requetes):
                 valeur = lambda cle: (info.get(cle) or {}).get('data') if isinstance(info.get(cle), dict) else info.get(cle)
                 pid = valeur('pid') if valeur('pid') is not None else '?'
                 classe = valeur('resourceClass') or valeur('resourceName') or '?'
+                geom=[valeur(k) for k in ('x','y','width','height')]
+                if all(isinstance(v,(int,float)) for v in geom):
+                    print('TESTLAB-GEOM pid='+str(pid)+' '+' '.join(str(round(v)) for v in geom))
             else:
                 print(f'TESTLAB-ERR getWindowInfo rc={rc} {err2.strip()[:160]}')
             vues[uuid] = (pid, classe, caption)

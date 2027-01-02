@@ -1,4 +1,4 @@
-name: Démarrage du lecteur administratif dans Plasma réel
+name: Demande et annulation du lecteur administratif dans Plasma réel
 on:
   push:
     branches: [codex/kio-admin-lecture-isolee]
@@ -147,7 +147,7 @@ jobs:
 
 
   admin-polkit-vm:
-    name: Lecteur administratif — démarrage Wayland sans autorisation
+    name: Lecteur administratif — consultation explicite et annulation Wayland
     needs: rpm
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -173,7 +173,7 @@ jobs:
           tests/testlab/plasma_vm/recuperer_image.sh ~/iso-cache
           . tests/testlab/plasma_vm/image.env
           MIRIVUE_ADMIN_FIXTURE=1 tests/testlab/plasma_vm/preparer_depot.sh ~/iso-cache/"$ISO_NOM" "$PWD/rpm-commit" "$PWD/admin-depot" 2>&1 | tee admin-depot.log
-      - name: Vérifier démarrage sans requête administrative
+      - name: Vérifier démarrage inactif, demande volontaire, refus et fermeture
         run: |
           set -euo pipefail
           mkdir -p admin-artefacts

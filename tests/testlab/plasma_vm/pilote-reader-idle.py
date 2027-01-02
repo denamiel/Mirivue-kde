@@ -25,7 +25,7 @@ ICI = Path(__file__).resolve().parent
 ATTENDUS_PROCESSUS = ['plasmashell', 'kwin_wayland', 'xdg-desktop-portal', 'xdg-desktop-portal-kde']
 ATTENDUS_DBUS = ['org.kde.KWin', 'org.freedesktop.portal.Desktop', 'org.freedesktop.impl.portal.desktop.kde']
 JALONS_CAPTURE = ('session', 'mirivue-ouvert', 'interaction')
-JALONS_ADMIN = ('session','admin-reader-idle')
+JALONS_ADMIN = ('session','admin-reader-idle','admin-reader-polkit','admin-reader-cancelled')
 JALONS_SAISIE = ('saisie-avant', 'saisie-apres')
 ANSI = re.compile(r'\x1b(\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\-_])')
 
@@ -304,6 +304,8 @@ def qcodes_du_caractere(c):
     """Touches QMP (qcodes) pour un caractère : lettres, chiffres et espace uniquement."""
     if c == ' ':
         return ['spc']
+    if c == '/':
+        return ['slash']
     if c.isascii() and c.isalpha():
         return ['shift', c.lower()] if c.isupper() else [c]
     if c.isascii() and c.isdigit():
@@ -466,6 +468,31 @@ def main(arguments=None):
                     faits.add(jalon)
                     rang += 1
                     capturer(qmp, tmp, art, jalon, rang, t0, captures)
+            if o.admin and 'TESTLAB-ATTENTE-LANCEMENT-LECTEUR' in texte and 'reader-launch' not in faits:
+                faits.add('reader-launch')
+                envoyer_touches(qmp, ['alt','f2'])
+                time.sleep(2)
+                taper_texte(qmp, 'bash /tmp/mirivueadminreader')
+                rang += 1
+                capturer(qmp, tmp, art, 'admin-reader-launch-command', rang, t0, captures)
+                envoyer_touches(qmp, ['ret'])
+                rapport['reader_launch_envoye']=True
+            for key,marker,close in [('reader-click','TESTLAB-ATTENTE-LECTURE',False),('reader-close','TESTLAB-ATTENTE-FERMETURE-LECTEUR',True)]:
+                if o.admin and marker in texte and key not in faits:
+                    geometries=re.findall(r'TESTLAB-GEOM pid=\d+ (-?\d+) (-?\d+) (\d+) (\d+)',texte.split(marker)[0])
+                    if not geometries: raise ErreurPilote('Géométrie KWin du lecteur absente')
+                    x,y,w,h=map(int,geometries[-1])
+                    if not (730<=w<=760 and 465<=h<=520 and x>=0 and y>=0 and x+w<=1280 and y+h<=800):
+                        raise ErreurPilote(f'Géométrie inattendue du lecteur : {x,y,w,h}')
+                    # Exact offsets of the approved idle capture; the host
+                    # saves a screenshot before acting, and no password
+                    # is entered in this run.
+                    xx,yy=(x+w-112,y+h-28) if close else (x+87,y+166)
+                    faits.add(key)
+                    rang += 1
+                    capturer(qmp, tmp, art, key+'-avant', rang, t0, captures)
+                    cliquer_absolu(qmp, round(xx*32767/1280),round(yy*32767/800))
+                    rapport[key+'_envoye']=True
             if o.admin and 'TESTLAB-ATTENTE-REFUS-POLKIT' in texte and 'admin-refus' not in faits:
                 # Guest has positively identified the real agent window.
                 # Escape rejects authentication; no password is supplied.
@@ -516,12 +543,15 @@ def main(arguments=None):
         values={'selinux':'Enforcing','rpm_sha256_media':attendu.get('rpm_sha256'),
                 'mirivue_nevra':attendu.get('rpm_nevra'),'admin_reseau':'lo',
                 'reader_native_window':'oui','reader_nonroot':'oui',
-                'reader_idle_no_auth':'oui','reader_no_path_persisted':'oui',
+                'reader_idle_no_auth':'oui','reader_no_path_persisted':'oui','reader_desktop_launch':'oui',
+                'reader_polkit':'oui','reader_cancelled':'oui','reader_cancel_no_auth':'oui','reader_close_normal':'oui',
                 'admin_fixture_unchanged':'oui','admin_exit':'0'}
         for key,value in values.items():
             if not value or mesures.get(key)!=value:
                 erreurs.append(f'{key}={mesures.get(key)!r}, attendu {value!r}')
 
+        for sent in ('reader_launch_envoye','reader-click_envoye','admin_refus_envoye','reader-close_envoye'):
+            if not rapport.get(sent): erreurs.append(f'Action QMP absente : {sent}')
     else:
         erreurs = verdict(mesures, attendu, mirivue=bool(o.paquets), selinux=o.selinux, captures=captures, saisie=o.saisie)
     if o.saisie and 'saisie_envoyee_a_s' not in rapport:
@@ -530,7 +560,7 @@ def main(arguments=None):
     if erreurs:
         fin(1, 'preuves insuffisantes : ' + '; '.join(erreurs))
     if o.admin:
-        fin(0,'Lecteur administratif réel inactif au démarrage ; aucune autorisation accordée.')
+        fin(0,'Lecteur administratif réel : démarrage inactif, demande volontaire, annulation et fermeture.')
     fin(0, 'session Plasma Wayland réelle' + (', RPM Mirivue installé hors ligne, fenêtre Wayland native et interaction D-Bus prouvés'
                                               if o.paquets else '') + ' (voir rapport.json)')
 
