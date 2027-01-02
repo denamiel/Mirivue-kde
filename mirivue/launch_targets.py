@@ -67,7 +67,7 @@ def parse_launch_requests(arguments, *, show_items=False) -> tuple[LaunchRequest
             continue
         local = _local_path(value)
         if local is None:
-            if urlsplit(value).scheme:
+            if urlsplit(value).scheme and urlsplit(value).scheme.casefold() != 'admin':
                 groups.setdefault(value, [])
             continue
         absolute = local.absolute()
@@ -103,4 +103,5 @@ def is_browsable_location(value: str) -> bool:
     local = _local_path(value)
     if local is not None:
         return local.is_dir()
-    return bool(urlsplit(value).scheme)
+    scheme = urlsplit(value).scheme.casefold()
+    return bool(scheme and scheme != 'admin')

@@ -74,6 +74,7 @@ jobs:
           dnf -y install shadow-utils util-linux
           useradd -m mirivue-access-test
           runuser -u mirivue-access-test -- env QT_QPA_PLATFORM=offscreen MIRIVUE_TEST_UNPRIVILEGED=1 PYTHONPATH="$PWD:$PWD/tests" dbus-run-session -- timeout 120 python3 -m unittest discover -s "$PWD/tests" -p test_protected_directory_gui.py -v
+          runuser -u mirivue-access-test -- env QT_QPA_PLATFORM=offscreen MIRIVUE_TEST_UNPRIVILEGED=1 PYTHONPATH="$PWD:$PWD/tests" dbus-run-session -- timeout 60 python3 -m unittest discover -s "$PWD/tests" -p test_admin_boundary.py -v
       - name: Annuler une confirmation KDE effectivement visible sous X11
         if: matrix.fedora == '45'
         env:
@@ -302,6 +303,62 @@ jobs:
             depot/attendu.json
           if-no-files-found: error
           retention-days: 14
+
+  admin-polkit-vm:
+    name: Refus administratif réel — Plasma Wayland et Polkit
+    needs: rpm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: État KVM
+        run: stat -c '%n %a %U:%G' /dev/kvm > "$RUNNER_TEMP/admin-kvm-before.txt"
+      - uses: actions/cache@v4
+        with:
+          path: ~/iso-cache
+          key: iso-${{ hashFiles('tests/testlab/plasma_vm/image.env') }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: rpm-kde-fedora-45
+          path: rpm-commit
+      - name: ISO Fedora KDE officielle et dépendances signées
+        run: |
+          set -euo pipefail
+          tests/testlab/plasma_vm/recuperer_image.sh ~/iso-cache
+          . tests/testlab/plasma_vm/image.env
+          MIRIVUE_ADMIN_FIXTURE=1 tests/testlab/plasma_vm/preparer_depot.sh ~/iso-cache/"$ISO_NOM" "$PWD/rpm-commit" "$PWD/admin-depot" 2>&1 | tee admin-depot.log
+      - name: Vérifier refus local, avertissement et annulation Polkit
+        run: |
+          set -euo pipefail
+          mkdir -p admin-artefacts
+          tests/testlab/plasma_vm/conteneur.sh tests/testlab/plasma_vm/sonde_kvm.sh admin-artefacts/sonde-kvm.json
+          . tests/testlab/plasma_vm/image.env
+          tests/testlab/plasma_vm/conteneur.sh python3 tests/testlab/plasma_vm/pilote.py \
+            --iso ~/iso-cache/"$ISO_NOM" --artefacts admin-artefacts --paquets "$PWD/admin-depot/repo" \
+            --attendu "$PWD/admin-depot/attendu.json" --memoire 12G --delai 1500 --admin
+      - name: Nettoyage et permissions KVM
+        if: always()
+        run: |
+          mkdir -p admin-artefacts
+          sudo chown -R "$(id -u):$(id -g)" admin-artefacts
+          stat -c '%n %a %U:%G' /dev/kvm > "$RUNNER_TEMP/admin-kvm-after.txt"
+          cmp "$RUNNER_TEMP/admin-kvm-before.txt" "$RUNNER_TEMP/admin-kvm-after.txt"
+          if pgrep -af '(^|/)qemu-system-x86_64( |$)'; then exit 1; fi
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: admin-polkit-wayland
+          path: |
+            admin-artefacts/
+            admin-depot.log
+            admin-depot/attendu.json
+          if-no-files-found: warn
+          retention-days: 7
 
   medias-session:
     name: Médias PipeWire et session de dix minutes (Fedora 45)
@@ -587,7 +644,7 @@ jobs:
     # A merged, increasing version is the publication decision. Every stable
     # qualification must succeed; PRs and scheduled checks cannot publish.
     if: github.ref == 'refs/heads/main' && vars.COPR_COMMON_ENABLED == 'true' && needs.publication-plan.outputs.publish == 'true'
-    needs: [publication-plan, rpm, python, testlab, testlab-wayland, qualification-complete, plasma-vm, medias-session, fichiers-images]
+    needs: [publication-plan, rpm, python, testlab, testlab-wayland, qualification-complete, plasma-vm, medias-session, fichiers-images, admin-polkit-vm]
     runs-on: ubuntu-latest
     environment: publication-copr
     permissions:

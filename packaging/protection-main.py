@@ -51,6 +51,9 @@ INFORMATIVE_CHECKS = (
     'Fichiers réels sur ntfs3',
     'Médias PipeWire et session de dix minutes (Fedora 45)',
     'Plasma Wayland complet — RPM installé (Fedora 45)',
+    # Qualification de la frontière administrative : obligatoire pour publier,
+    # sans modifier le ruleset GitHub existant pendant le prototype.
+    'Refus administratif réel — Plasma Wayland et Polkit',
 )
 
 

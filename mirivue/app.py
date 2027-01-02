@@ -44,7 +44,7 @@ from .movement import MovementMixin
 from .metadata import HEADERS, EXTENSIONS, inspect, failed, quantity, basic_entry, is_dangling_symlink, remote_entry, update_modification, modification_text, normalized_date_format
 from .settings_privacy import saved_location, clean_saved_settings
 from .mounts import network_mount, network_filesystem
-from .locations import ARCHIVE_PROTOCOLS, Location, archive_protocol, archive_source_path, archive_subfolder_name, archive_url, parent_location
+from .locations import is_administrative_location, ARCHIVE_PROTOCOLS, Location, archive_protocol, archive_source_path, archive_subfolder_name, archive_url, parent_location
 from .launch_targets import LaunchRequest, parse_launch_arguments, parse_launch_requests, is_browsable_location
 from .external_locations import ExternalLocationsMixin
 from .view_policy import per_folder_views, special_view, ViewPolicyMixin
@@ -2571,6 +2571,8 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
     def startup_location_or(self, value, fallback):
         """Keep restorable KIO locations; reject absent local mount points."""
         value = str(value or '')
+        if is_administrative_location(value):
+            return fallback
         location = Location.from_value(value)
         if location.is_uri:
             return location.uri
@@ -3344,6 +3346,9 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
                                      self.navigate(self.history[index], index))
 
     def navigate(self, folder, history_position=None):
+        if is_administrative_location(folder):
+            self.show_activity_message(tr('Utilisez l’accès administrateur explicite depuis un dossier local.'))
+            return
         location = Location.from_value(folder)
         if location.is_uri:
             folder = location.uri
@@ -3997,6 +4002,9 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         """List a remote URI through the native KIO bridge."""
         if self.scanning:
             return
+        if is_administrative_location(self.folder):
+            self.show_activity_message(tr('Utilisez l’accès administrateur explicite depuis un dossier local.'))
+            return
         self.cancel_duration_lookups(self.bound_pane)
         self.stop_thumbnails()
         self.model.clear()
@@ -4045,6 +4053,7 @@ class Window(DiagnosticDialogsMixin, ContextMenuMixin, SessionMixin, ViewPolicyM
         for view in (self.table, self.icons, self.compact):
             view.empty_message = message
             view.viewport().update()
+        self.update_access_banner()
 
     def add_preliminary(self, rows):
         tr('Throttle model inserts: Qt must get time to repaint and cancel.')

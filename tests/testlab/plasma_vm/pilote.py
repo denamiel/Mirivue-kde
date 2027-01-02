@@ -25,6 +25,7 @@ ICI = Path(__file__).resolve().parent
 ATTENDUS_PROCESSUS = ['plasmashell', 'kwin_wayland', 'xdg-desktop-portal', 'xdg-desktop-portal-kde']
 ATTENDUS_DBUS = ['org.kde.KWin', 'org.freedesktop.portal.Desktop', 'org.freedesktop.impl.portal.desktop.kde']
 JALONS_CAPTURE = ('session', 'mirivue-ouvert', 'interaction')
+JALONS_ADMIN = ('session','admin-denied','admin-warning','admin-polkit','admin-cancelled')
 JALONS_SAISIE = ('saisie-avant', 'saisie-apres')
 ANSI = re.compile(r'\x1b(\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\-_])')
 
@@ -303,6 +304,8 @@ def qcodes_du_caractere(c):
     """Touches QMP (qcodes) pour un caractère : lettres, chiffres et espace uniquement."""
     if c == ' ':
         return ['spc']
+    if c == '/':
+        return ['slash']
     if c.isascii() and c.isalpha():
         return ['shift', c.lower()] if c.isupper() else [c]
     if c.isascii() and c.isdigit():
@@ -369,12 +372,15 @@ def extraire_noyau(iso, tmp, art):
         raise ErreurPilote('noyau/initrd introuvables dans l’ISO (voir iso-listing.txt)')
 
 
-def construire_media(tmp, paquets, forcer_echec, saisie=False):
+def construire_media(tmp, paquets, forcer_echec, saisie=False, admin=False):
     """ISO de scripts en lecture seule : invite.sh, éventuellement repo/, un drapeau d'échec
     et le drapeau de l'étape de saisie clavier/souris."""
     scripts = tmp / 'scripts'
     scripts.mkdir()
-    shutil.copy(ICI / 'invite.sh', scripts / 'invite.sh')
+    shutil.copy(ICI / ('admin_invite.sh' if admin else 'invite.sh'), scripts / 'invite.sh')
+    if admin:
+        shutil.copy(ICI / 'admin_gui_probe.py', scripts / 'admin_gui_probe.py')
+        (scripts / 'ADMIN_FIXTURE').write_text('Synthetic permission fixture only\n')
     for aux in ('fenetres.py', 'connexions.py'):
         shutil.copy(ICI / aux, scripts / aux)
     if paquets:
@@ -402,7 +408,10 @@ def main(arguments=None):
     a.add_argument('--saisie', action='store_true',
                    help='prototype : clavier/souris injectés par QMP (tablette USB virtuelle) pour créer un dossier '
                         'dans Mirivue ; exige --paquets')
+    a.add_argument('--admin', action='store_true', help='qualification isolée des refus administratifs')
     o = a.parse_args(arguments)
+    if o.admin and (not o.paquets or not o.attendu or o.saisie or o.selinux!='enforcing' or o.forcer_echec):
+        a.error('--admin nécessite RPM exact, SELinux enforcing, sans autre scénario')
     if o.saisie and not o.paquets:
         a.error('--saisie exige --paquets (il faut Mirivue installé)')
     art = o.artefacts
@@ -431,7 +440,7 @@ def main(arguments=None):
         info = subprocess.run(['xorriso', '-indev', str(o.iso), '-pvd_info'], capture_output=True, text=True)
         label = re.search(r'Volume Id\s*:\s*(\S+)', info.stdout + info.stderr)[1]
         rapport['iso_volume_id'] = label
-        construire_media(tmp, o.paquets, o.forcer_echec, o.saisie)
+        construire_media(tmp, o.paquets, o.forcer_echec, o.saisie, o.admin)
         append = (f'root=live:CDLABEL={label} rd.live.image rd.live.overlay.overlayfs=1 console=ttyS0,115200 '
                   + ('enforcing=0' if o.selinux == 'permissif' else 'enforcing=1'))
         serie = art / 'console-serie.log'
@@ -439,7 +448,7 @@ def main(arguments=None):
                 '-kernel', str(tmp / 'vmlinuz'), '-initrd', str(tmp / 'initrd'), '-append', append,
                 '-drive', f'file={o.iso},media=cdrom,readonly=on,if=none,id=live', '-device', 'ide-cd,drive=live,bus=ide.0',
                 '-drive', f'file={tmp / "scripts.iso"},media=cdrom,readonly=on,if=none,id=scr', '-device', 'ide-cd,drive=scr,bus=ide.1',
-                '-device', 'virtio-vga', '-display', 'none', '-nic', 'user,model=virtio-net-pci,restrict=on',
+                '-device', 'virtio-vga', '-display', 'none', '-nic', ('none' if o.admin else 'user,model=virtio-net-pci,restrict=on'),
                 *(['-device', 'qemu-xhci', '-device', 'usb-tablet'] if o.saisie else []),
                 '-serial', f'unix:{tmp / "serie.sock"},server=on,wait=off',
                 '-qmp', f'unix:{tmp / "qmp.sock"},server=on,wait=off', '-no-reboot', '-name', 'testlab-plasma']
@@ -454,11 +463,26 @@ def main(arguments=None):
                 break
             console.pomper()
             texte = nettoyer(console.texte)
-            for jalon in JALONS_CAPTURE + (('saisie-apres',) if o.saisie else ()):
+            for jalon in (JALONS_ADMIN if o.admin else JALONS_CAPTURE + (('saisie-apres',) if o.saisie else ())):
                 if f'TESTLAB-JALON {jalon}' in texte and jalon not in faits:
                     faits.add(jalon)
                     rang += 1
                     capturer(qmp, tmp, art, jalon, rang, t0, captures)
+            if o.admin and 'TESTLAB-ATTENTE-LANCEMENT-ADMIN' in texte and 'admin-launch' not in faits:
+                faits.add('admin-launch')
+                envoyer_touches(qmp, ['alt','f2'])
+                time.sleep(2)
+                taper_texte(qmp, 'bash /tmp/mirivueadminprobe')
+                rang += 1
+                capturer(qmp, tmp, art, 'admin-launch-command', rang, t0, captures)
+                envoyer_touches(qmp, ['ret'])
+                rapport['admin_lancement_envoye']=True
+            if o.admin and 'TESTLAB-ATTENTE-REFUS-POLKIT' in texte and 'admin-refus' not in faits:
+                # Guest has positively identified the real agent window.
+                # Escape rejects authentication; no password is supplied.
+                faits.add('admin-refus')
+                envoyer_touches(qmp, ['esc'])
+                rapport['admin_refus_envoye']=True
             if o.saisie and 'TESTLAB-ATTENTE-SAISIE' in texte and 'saisie' not in faits:
                 # L'invité attend : capture « avant », puis injection (une seule fois).
                 faits.add('saisie')
@@ -498,12 +522,29 @@ def main(arguments=None):
                f'voir console-serie.log et captures)' + (f' ; erreur pilote : {erreur_pilote}' if erreur_pilote else ''))
     mesures = analyser(texte)
     rapport['mesures'] = mesures
-    erreurs = verdict(mesures, attendu, mirivue=bool(o.paquets), selinux=o.selinux, captures=captures, saisie=o.saisie)
+    if o.admin:
+        erreurs = verdict_session(mesures)+verdict_captures(captures,JALONS_ADMIN)
+        values={'selinux':'Enforcing','rpm_sha256_media':attendu.get('rpm_sha256'),
+                'mirivue_nevra':attendu.get('rpm_nevra'),'admin_reseau':'lo',
+                'admin_denied':'oui','admin_warning_no':'oui','admin_polkit':'oui',
+                'admin_cancelled':'oui','admin_authorization_not_granted':'oui','admin_local_unchanged':'oui',
+                'admin_fixture_unchanged':'oui','admin_gui_unprivileged':'oui','admin_desktop_launch':'oui','admin_exit':'0'}
+        for key,value in values.items():
+            if not value or mesures.get(key)!=value:
+                erreurs.append(f'{key}={mesures.get(key)!r}, attendu {value!r}')
+        if not rapport.get('admin_lancement_envoye'):
+            erreurs.append('Lancement QMP du bureau non envoyé')
+        if not rapport.get('admin_refus_envoye'):
+            erreurs.append("Refus QMP non envoyé")
+    else:
+        erreurs = verdict(mesures, attendu, mirivue=bool(o.paquets), selinux=o.selinux, captures=captures, saisie=o.saisie)
     if o.saisie and 'saisie_envoyee_a_s' not in rapport:
         erreurs.append('la saisie clavier/souris n’a jamais été envoyée (marqueur d’attente absent)')
     rapport['erreurs'] = erreurs
     if erreurs:
         fin(1, 'preuves insuffisantes : ' + '; '.join(erreurs))
+    if o.admin:
+        fin(0,'Vrai refus local et annulation de la demande Polkit ; aucun accès administrateur accordé.')
     fin(0, 'session Plasma Wayland réelle' + (', RPM Mirivue installé hors ligne, fenêtre Wayland native et interaction D-Bus prouvés'
                                               if o.paquets else '') + ' (voir rapport.json)')
 

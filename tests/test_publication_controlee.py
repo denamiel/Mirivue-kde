@@ -109,7 +109,7 @@ class TestAutomaticPublication(unittest.TestCase):
         jobs = workflow('fedora-package.yml')['jobs']
         job = jobs['publish']
         expected = {'publication-plan', 'rpm', 'python', 'testlab', 'testlab-wayland',
-                    'qualification-complete', 'plasma-vm', 'medias-session', 'fichiers-images'}
+                    'qualification-complete', 'plasma-vm', 'medias-session', 'fichiers-images', 'admin-polkit-vm'}
         self.assertEqual(set(job['needs']), expected)
         self.assertNotRegex(job['if'], r'always|failure|cancelled|success|!')
         self.assertEqual(job['environment'], 'publication-copr')

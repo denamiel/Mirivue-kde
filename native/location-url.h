@@ -16,6 +16,7 @@ inline QUrl mirivueLocationUrl(const QString &value)
         return QUrl::fromLocalFile(value);
     const QUrl url(value, QUrl::TolerantMode);
     if (url.isValid() && !url.scheme().isEmpty())
-        return url;
-    return QUrl::fromUserInput(value);
+        return url.scheme().compare(QStringLiteral("admin"), Qt::CaseInsensitive) == 0 ? QUrl() : url;
+    const QUrl guessed = QUrl::fromUserInput(value);
+    return guessed.scheme().compare(QStringLiteral("admin"), Qt::CaseInsensitive) == 0 ? QUrl() : guessed;
 }

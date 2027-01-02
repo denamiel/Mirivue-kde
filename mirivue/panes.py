@@ -973,6 +973,30 @@ class PaneMixin:
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.sectionMoved.connect(lambda *_args, p=pane: self.schedule_pane_column_save(p))
         header.sectionResized.connect(lambda *_args, p=pane: self.schedule_pane_column_save(p))
+        # A pane-local warning never switches another pane to an elevated
+        # location. Native administrator availability is probed without I/O
+        # against the protected directory, and without authentication.
+        pane.access_banner = QFrame(pane.container)
+        pane.access_banner.setObjectName('mirivueAccessDeniedBanner')
+        pane.access_banner.setFrameShape(QFrame.Shape.StyledPanel)
+        access_layout = QVBoxLayout(pane.access_banner)
+        access_layout.setContentsMargins(8, 4, 8, 4)
+        access_label = QLabel(tr('Autorisation requise pour entrer dans ce dossier.'), pane.access_banner)
+        access_label.setTextFormat(Qt.TextFormat.PlainText)
+        access_label.setWordWrap(True)
+        access_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        access_layout.addWidget(access_label)
+        pane.admin_button = QPushButton(tr('Ouvrir dans Dolphin (admin)…'), pane.access_banner)
+        pane.admin_button.setToolTip(tr('Ouvrir en tant qu’administrateur dans Dolphin…'))
+        pane.admin_button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        pane.admin_button.setIcon(themed_icon('system-switch-user', self, QStyle.StandardPixmap.SP_MessageBoxWarning))
+        pane.admin_button.clicked.connect(lambda _checked=False, p=pane: self.pane_command(p, self.open_denied_in_dolphin))
+        access_layout.addWidget(pane.admin_button, 0, Qt.AlignmentFlag.AlignLeft)
+        pane.admin_button.hide()
+        pane.access_banner.hide()
+        pane.admin_probe = None
+        pane.admin_probe_folder = None
+        box.addWidget(pane.access_banner)
         box.addWidget(pane.content_stack)
         pane.footer = QWidget(pane.container)
         pane.footer.setObjectName(tr('mirivuePaneFooter'))
@@ -1705,6 +1729,89 @@ class PaneMixin:
         if hasattr(self, 'crumb_scroll') and self.address_stack.currentIndex() == 0:
             scroll = self.crumb_scroll.horizontalScrollBar()
             scroll.setValue(scroll.maximum())
+
+    def update_access_banner(self):
+        pane = getattr(self, 'bound_pane', None)
+        if not pane or not hasattr(pane, 'access_banner'):
+            return
+        denied = bool(not self.scanning and not self.search_active and self.folder
+                      and not Location.from_value(self.folder).is_uri
+                      and getattr(self.worker, 'listing_failed', False)
+                      and getattr(self.worker, 'access_denied', False))
+        pane.access_banner.setVisible(denied)
+        if not denied:
+            pane.admin_probe_folder = None
+            pane.admin_button.hide()
+            return
+        if pane.admin_probe_folder == self.folder:
+            return
+        pane.admin_probe_folder = self.folder
+        pane.admin_button.hide()
+        helper = services.tool_path('mirivue-kio-open')
+        if not helper:
+            return
+        if pane.admin_probe is not None:
+            pane.admin_probe.kill()
+        process = QProcess(pane.container)
+        pane.admin_probe = process
+        folder = self.folder
+        def finish(code=1, _status=None):
+            if pane.admin_probe is process:
+                pane.admin_probe = None
+                if pane.admin_probe_folder == folder and not getattr(pane, '_closed', False):
+                    pane.admin_button.setVisible(code == 0)
+            process.deleteLater()
+        process.finished.connect(finish)
+        process.errorOccurred.connect(lambda _error: finish() if process.state() == QProcess.ProcessState.NotRunning else None)
+        process.start(helper, ['--admin-available'])
+        QTimer.singleShot(3000, process, lambda: process.kill() if process.state() != QProcess.ProcessState.NotRunning else None)
+
+    def open_denied_in_dolphin(self):
+        # Revalidate the pane and exact denied location after the modal warning.
+        pane = self.bound_pane
+        folder = self.folder
+        if not pane or self.scanning or self.search_active or not folder or Location.from_value(folder).is_uri:
+            return
+        if (pane.admin_probe_folder != folder or pane.admin_button.isHidden()
+                or not getattr(self.worker, 'listing_failed', False)
+                or not getattr(self.worker, 'access_denied', False)):
+            return
+        # KDE platform dialogs can choose their own default (observed Yes in
+        # the real Wayland session despite the static warning default No).
+        # Keep the local, themed Qt widget and explicitly refuse on Return/Escape.
+        warning = QMessageBox(self)
+        warning.setOption(QMessageBox.Option.DontUseNativeDialog)
+        warning.setIcon(QMessageBox.Icon.Warning)
+        warning.setWindowTitle(tr('Accès administrateur'))
+        warning.setText(tr('Dolphin ouvrira ce dossier avec les autorisations du système KDE. Les opérations administratives peuvent modifier ou supprimer les fichiers du système. Mirivue reste sans privilèges. Continuer ?'))
+        warning.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        yes = warning.button(QMessageBox.StandardButton.Yes)
+        no = warning.button(QMessageBox.StandardButton.No)
+        yes.setAutoDefault(False)
+        yes.setDefault(False)
+        warning.setDefaultButton(QMessageBox.StandardButton.No)
+        warning.setEscapeButton(QMessageBox.StandardButton.No)
+        no.setFocus()
+        warning.exec()
+        confirmed = warning.clickedButton() == yes
+        warning.deleteLater()
+        if not confirmed or pane is not self.bound_pane or folder != self.folder:
+            return
+        if (self.scanning or self.search_active or pane.admin_probe_folder != folder
+                or pane.admin_button.isHidden() or not getattr(self.worker, 'listing_failed', False)
+                or not getattr(self.worker, 'access_denied', False)):
+            return
+        helper = services.tool_path('mirivue-kio-open')
+        if not helper:
+            return
+        process = QProcess(pane.container)
+        def finish(code=1, _status=None):
+            if code and not getattr(pane, '_closed', False):
+                self.show_activity_message(tr('Impossible d’ouvrir Dolphin en tant qu’administrateur.'))
+            process.deleteLater()
+        process.finished.connect(finish)
+        process.errorOccurred.connect(lambda _error: finish() if process.state() == QProcess.ProcessState.NotRunning else None)
+        process.start(helper, ['--open-admin-dolphin', folder])
 
     def create_second_pane(self):
         from .app import VideoModel, FileSortProxy
