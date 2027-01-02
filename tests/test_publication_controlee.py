@@ -121,7 +121,12 @@ class TestAutomaticPublication(unittest.TestCase):
         self.assertIn('git merge-base --is-ancestor origin/publication-commun', script)
         self.assertIn('verifier-revision-publication.py', script)
         self.assertIn('stable_floor.py', script)
-        self.assertIn('preparer_envoi_copr.py', script)
+        self.assertIn('preparer_artifact_copr.sh', script)
+        helper = (ROOT / 'packaging' / 'preparer_artifact_copr.sh').read_text()
+        self.assertIn('preparer_envoi_copr.py', helper)
+        self.assertNotIn('git push', helper)
+        qualification = workflow('qualifier-copr-sources.yml')['jobs']['verify-exact-docker-artifact']
+        self.assertIn('preparer_artifact_copr.sh', '\n'.join(step.get('run','') for step in qualification['steps']))
         self.assertNotIn('git push', script)
         self.assertEqual(job['permissions']['contents'], 'read')
         self.assertTrue(any(step.get('uses','').startswith('actions/upload-artifact') for step in job['steps']))
