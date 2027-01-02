@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "location-url.h"
+#include "admin-read-window.h"
 #include <QApplication>
 #include <QFileInfo>
 #include <QUrl>
@@ -16,7 +17,11 @@
 
 int main(int argc, char **argv)
 {
+    const bool adminRead = argc == 2 && QByteArray(argv[1]) == "--admin-read-only";
+    const QString adminPath = adminRead ? readAdminDirectoryRequest() : QString();
+    if (adminRead && adminPath.isEmpty()) return 2;
     QApplication app(argc, argv);
+    if (adminRead) return runAdminReadWindow(app, adminPath);
     // Administrative access is delegated explicitly to the native KDE file
     // manager. Never start Mirivue (or a whole desktop application) as root.
     if (argc == 2 && QByteArray(argv[1]) == "--admin-available") {

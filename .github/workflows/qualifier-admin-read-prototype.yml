@@ -1,0 +1,55 @@
+name: Prototype de lecture administrative native
+on:
+  push:
+    branches: [codex/kio-admin-lecture-isolee]
+permissions:
+  contents: read
+jobs:
+  native-reader:
+    name: Compilation et frontières du lecteur administratif
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: ['44','45']
+    container: fedora:${{ matrix.fedora }}
+    steps:
+      - name: Dépendances Fedora
+        run: dnf -y install git cmake ninja-build rpm-build dnf5-plugins python3 shadow-utils util-linux dbus-daemon
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compiler le vrai helper KDE
+        run: |
+          dnf -y builddep packaging/fedora/mirivue-kde.spec
+          cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 2 --target mirivue-kio-open
+      - name: Entrées invalides et worker absent, avec utilisateur de test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -euo pipefail
+          useradd -m mirivue-reader-test
+          if rpm -q kio-admin; then echo 'Cas sans worker admin non isolé'; exit 1; fi
+          install -m 755 build/mirivue-kio-open /tmp/mirivue-kio-open
+          cat >/tmp/admin-reader-test.py <<'PY'
+          import subprocess
+          helper='/tmp/mirivue-kio-open'
+          bad=(b'',b'/',b'admin:///tmp',b'//server/path',b'/tmp/../home',
+               b'/tmp/./folder',b'/tmp/folder/',b'/tmp/a\x00b',b'/tmp/a\nb',
+               b'/tmp/\xff',b'/'+b'x'*4096)
+          for payload in bad:
+              result=subprocess.run([helper,'--admin-read-only'],input=payload,capture_output=True,timeout=10)
+              assert result.returncode==2 and not result.stdout,(payload[:24],result.returncode)
+          missing=subprocess.run([helper,'--admin-read-only'],input='/tmp/nom #?%é'.encode(),capture_output=True,timeout=10)
+          assert missing.returncode==2 and not missing.stdout
+          generic=subprocess.run([helper,'admin:///tmp'],capture_output=True,timeout=10)
+          assert generic.returncode!=0
+          argv=subprocess.run([helper,'--admin-read-only','/tmp'],capture_output=True,timeout=10)
+          assert argv.returncode!=0
+          print('ADMIN_READ_INVALID_AND_NO_WORKER_OK')
+          PY
+          runuser -u mirivue-reader-test -- env QT_QPA_PLATFORM=offscreen dbus-run-session -- python3 /tmp/admin-reader-test.py
+          if printf '/tmp/fixture' | /tmp/mirivue-kio-open --admin-read-only; then exit 1; fi
+          echo ADMIN_READ_ROOT_REFUSED_OK

@@ -29,6 +29,25 @@ class TestAdminBoundary(unittest.TestCase):
         refused=subprocess.run([helper,'admin:///tmp'],capture_output=True,timeout=10)
         self.assertNotEqual(refused.returncode,0)
 
+    def test_isolated_admin_reader_rejects_malformed_requests_before_gui(self):
+        helper=services.tool_path('mirivue-kio-open')
+        if not helper:
+            if os.environ.get('MIRIVUE_TEST_UNPRIVILEGED'):
+                self.fail('Native KIO helper missing')
+            self.skipTest('Native KIO helper missing')
+        bad=(b'',b'/',b'admin:///tmp',b'//server/path',b'/tmp/../home',
+             b'/tmp/./folder',b'/tmp/folder/',b'/tmp/a\x00b',b'/tmp/a\nb',
+             b'/tmp/\xff',b'/'+b'x'*4096)
+        for payload in bad:
+            with self.subTest(payload=payload[:40]):
+                result=subprocess.run([helper,'--admin-read-only'],input=payload,
+                                      capture_output=True,timeout=10)
+                self.assertEqual(result.returncode,2)
+                self.assertEqual(result.stdout,b'')
+        # A supplied argv path is never a substitute for the private stdin.
+        bad_argv=subprocess.run([helper,'--admin-read-only','/tmp'],capture_output=True,timeout=10)
+        self.assertNotEqual(bad_argv.returncode,0)
+
     def test_external_and_generic_kio_requests_cannot_enter_admin(self):
         uri='admin:///tmp/protected'
         self.assertTrue(is_administrative_location(uri))

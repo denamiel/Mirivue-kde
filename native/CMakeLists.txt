@@ -54,8 +54,8 @@ find_package(KF6Service REQUIRED)
 find_package(KF6Parts REQUIRED)
 find_package(KF6NewStuff REQUIRED)
 
-add_executable(mirivue-kio-open kio-open.cpp)
-target_link_libraries(mirivue-kio-open PRIVATE Qt6::Widgets KF6::KIOGui KF6::KIOWidgets)
+add_executable(mirivue-kio-open kio-open.cpp admin-read-window.cpp)
+target_link_libraries(mirivue-kio-open PRIVATE Qt6::Widgets KF6::KIOCore KF6::KIOGui KF6::KIOWidgets)
 
 add_executable(mirivue-kio-applications kio-applications.cpp)
 target_link_libraries(mirivue-kio-applications PRIVATE Qt6::Widgets KF6::KIOGui KF6::KIOWidgets KF6::Service)
