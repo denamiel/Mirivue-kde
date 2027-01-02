@@ -3,7 +3,7 @@
 La fusion d’une PR qui augmente explicitement une version constitue la décision
 de publication. Les PR, les tags seuls et les modifications sans hausse de
 version ne publient aucun paquet. Aucun jeton personnel supplémentaire n’est
-nécessaire : les workflows utilisent leur `GITHUB_TOKEN` limité au dépôt.
+nécessaire pour les contrôles : les workflows utilisent leur `GITHUB_TOKEN` limité au dépôt. La soumission COPR commune est explicite et distincte.
 
 ## KDE : du code fusionné aux paquets
 
@@ -12,12 +12,8 @@ nécessaire : les workflows utilisent leur `GITHUB_TOKEN` limité au dépôt.
 2. Le workflow Fedora vérifie les RPM stables, Python, X11, Wayland, Plasma,
    les médias, les systèmes de fichiers et la suite intégrale. Tous ces jobs
    bloquent la publication. Rawhide reste expérimental, sans paquet annoncé.
-3. Une révision RPM égale ne publie rien ; une révision inférieure est refusée.
-   Une révision supérieure peut avancer `publication`, uniquement si le commit
-   testé est toujours la tête de `main` et descend de la publication précédente.
-4. COPR construit automatiquement cette branche. Le job conserve son verrou
-   jusqu’à la réussite Fedora 44/45 et vérifie le commit et le contenu de
-   l’archive Git effectivement livrée dans le SRPM public.
+3. Une révision RPM égale ne prépare rien ; une révision inférieure et les RC sont refusées. Une version supérieure permet uniquement de préparer un artefact SRPM pour le commit exact, toujours en tête de main, après les contrôles requis et si la variable d'activation est explicitement définie.
+4. Le dépôt commun est alimenté par soumission explicite, sans webhook automatique. Vérifier les signatures, l'identité des deux chroots et celle du SRPM avant d'avancer `publication-commun`. Voir [le circuit commun](COPR-COMMUN-PREPARATION.md).
 5. `release-automatique.yml` attend la réussite des workflows Fedora et Arch
    du même commit de `main`. Il réutilise l’artefact Arch de cette exécution,
    contrôle SHA256, crée le tag exact puis la release. Une release publique,

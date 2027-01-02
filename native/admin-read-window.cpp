@@ -5,6 +5,7 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QHeaderView>
 #include <QLabel>
@@ -26,6 +27,8 @@
 #include <KProtocolInfo>
 #include <KJob>
 #include <unistd.h>
+#include <sys/stat.h>
+#include <poll.h>
 #include <cerrno>
 
 namespace
@@ -311,9 +314,20 @@ QString readAdminDirectoryRequest()
     // Absolute local UTF-8 path only through a dedicated bounded stdin pipe.
     // No URI and no path in argv/récents. Reject root/suid before any KIO.
     if (getuid() == 0 || geteuid() != getuid()) return {};
+    struct stat inputStat {};
+    if (::fstat(STDIN_FILENO, &inputStat) != 0 || !S_ISFIFO(inputStat.st_mode)) return {};
+    QElapsedTimer deadline;
+    deadline.start();
     QByteArray bytes;
     char part[512];
     for (;;) {
+        const qint64 remaining = 5000 - deadline.elapsed();
+        if (remaining <= 0) return {};
+        struct pollfd input {STDIN_FILENO, POLLIN, 0};
+        const int ready = ::poll(&input, 1, static_cast<int>(remaining));
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready <= 0 || !(input.revents & (POLLIN | POLLHUP)) ||
+            (input.revents & (POLLERR | POLLNVAL))) return {};
         const ssize_t n = ::read(STDIN_FILENO, part, sizeof(part));
         if (n < 0 && errno == EINTR) continue;
         if (n < 0 || bytes.size() + n > MaxPathBytes) return {};

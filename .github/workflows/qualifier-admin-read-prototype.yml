@@ -48,6 +48,24 @@ jobs:
           assert generic.returncode!=0
           argv=subprocess.run([helper,'--admin-read-only','/tmp'],capture_output=True,timeout=10)
           assert argv.returncode!=0
+          import tempfile, time
+          with tempfile.TemporaryFile() as nonpipe:
+              nonpipe.write(b'/tmp/fixture')
+              nonpipe.seek(0)
+              result=subprocess.run([helper,'--admin-read-only'],stdin=nonpipe,capture_output=True,timeout=10)
+              assert result.returncode==2 and not result.stdout
+          proc=subprocess.Popen([helper,'--admin-read-only'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+          started=time.monotonic()
+          try:
+              proc.stdin.write(b'/tmp/fixture')
+              proc.stdin.flush()
+              assert proc.wait(timeout=8)==2
+              assert 4 <= time.monotonic()-started < 8
+              assert not proc.stdout.read()
+          finally:
+              if proc.poll() is None: proc.kill();proc.wait()
+              proc.stdin.close();proc.stdout.close();proc.stderr.close()
+          print('ADMIN_READ_PIPE_SCOPE_AND_TIMEOUT_OK')
           print('ADMIN_READ_INVALID_AND_NO_WORKER_OK')
           PY
           runuser -u mirivue-reader-test -- env QT_QPA_PLATFORM=offscreen dbus-run-session -- python3 /tmp/admin-reader-test.py
