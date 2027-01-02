@@ -70,7 +70,7 @@ def events(inputs_key, extra=None):
 
 
 class TestAutomaticPublication(unittest.TestCase):
-    def test_retry_verifies_the_same_commit_and_stale_run_cannot_advance_publication(self):
+    def test_already_published_and_stale_run_cannot_prepare_an_upload(self):
         script = workflow('fedora-package.yml')['jobs']['publish']['steps'][1]['run']
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -93,7 +93,7 @@ class TestAutomaticPublication(unittest.TestCase):
             env = dict(os.environ, TESTED_COMMIT=tested, GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(root))
             subprocess.run(['bash', '-e', '-c', script], cwd=work, env=env,
                            capture_output=True, text=True, check=True)
-            self.assertEqual(output.read_text().strip(), 'verify=true')
+            self.assertEqual(output.read_text().strip(), 'prepare=false')
             self.assertEqual(git('ls-remote', 'origin', 'refs/heads/publication-commun').split()[0], tested)
             self.assertEqual(git('ls-remote', 'origin', 'refs/heads/publication').split()[0], tested)
             commit('New main must pass its own qualification')
@@ -101,7 +101,7 @@ class TestAutomaticPublication(unittest.TestCase):
             output.write_text('')
             subprocess.run(['bash', '-e', '-c', script], cwd=work, env=env,
                            capture_output=True, text=True, check=True)
-            self.assertEqual(output.read_text().strip(), 'verify=false')
+            self.assertEqual(output.read_text().strip(), 'prepare=false')
             self.assertEqual(git('ls-remote', 'origin', 'refs/heads/publication-commun').split()[0], tested)
             self.assertEqual(git('ls-remote', 'origin', 'refs/heads/publication').split()[0], tested)
 
@@ -119,8 +119,12 @@ class TestAutomaticPublication(unittest.TestCase):
         script = '\n'.join(step.get('run', '') for step in job['steps'])
         self.assertIn('git rev-parse origin/main', script)
         self.assertIn('git merge-base --is-ancestor origin/publication-commun', script)
-        self.assertLess(script.index('verifier-revision-publication.py'), script.index('git push'))
-        self.assertIn('verifier_copr_publication.py', script)
+        self.assertIn('verifier-revision-publication.py', script)
+        self.assertIn('stable_floor.py', script)
+        self.assertIn('preparer_envoi_copr.py', script)
+        self.assertNotIn('git push', script)
+        self.assertEqual(job['permissions']['contents'], 'read')
+        self.assertTrue(any(step.get('uses','').startswith('actions/upload-artifact') for step in job['steps']))
 
     def test_arch_build_cannot_publish(self):
         data = workflow('arch-package.yml')
