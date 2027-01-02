@@ -88,12 +88,13 @@ class TestAutomaticPublication(unittest.TestCase):
                     '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-m', message)
                 return git('rev-parse', 'HEAD')
             tested = commit('Published candidate')
-            git('push', 'origin', 'main:main', 'main:publication')
+            git('push', 'origin', 'main:main', 'main:publication', 'main:publication-commun')
             output = root / 'output'
             env = dict(os.environ, TESTED_COMMIT=tested, GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(root))
             subprocess.run(['bash', '-e', '-c', script], cwd=work, env=env,
                            capture_output=True, text=True, check=True)
             self.assertEqual(output.read_text().strip(), 'verify=true')
+            self.assertEqual(git('ls-remote', 'origin', 'refs/heads/publication-commun').split()[0], tested)
             self.assertEqual(git('ls-remote', 'origin', 'refs/heads/publication').split()[0], tested)
             commit('New main must pass its own qualification')
             git('push', 'origin', 'main:main')
@@ -101,6 +102,7 @@ class TestAutomaticPublication(unittest.TestCase):
             subprocess.run(['bash', '-e', '-c', script], cwd=work, env=env,
                            capture_output=True, text=True, check=True)
             self.assertEqual(output.read_text().strip(), 'verify=false')
+            self.assertEqual(git('ls-remote', 'origin', 'refs/heads/publication-commun').split()[0], tested)
             self.assertEqual(git('ls-remote', 'origin', 'refs/heads/publication').split()[0], tested)
 
     def test_copr_requires_every_stable_qualification(self):
@@ -116,7 +118,7 @@ class TestAutomaticPublication(unittest.TestCase):
             self.assertNotIn('continue-on-error', jobs[name])
         script = '\n'.join(step.get('run', '') for step in job['steps'])
         self.assertIn('git rev-parse origin/main', script)
-        self.assertIn('git merge-base --is-ancestor origin/publication', script)
+        self.assertIn('git merge-base --is-ancestor origin/publication-commun', script)
         self.assertLess(script.index('verifier-revision-publication.py'), script.index('git push'))
         self.assertIn('verifier_copr_publication.py', script)
 
