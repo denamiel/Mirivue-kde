@@ -123,3 +123,8 @@ class Location:
 
 def is_uri(value: str | Path | Location) -> bool:
     return Location.from_value(value).is_uri
+
+
+def is_administrative_location(value):
+    """The admin KIO worker must never be reached by generic navigation."""
+    return str(value or '').strip().casefold().startswith('admin:')

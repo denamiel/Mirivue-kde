@@ -298,6 +298,8 @@ class PlatformServices:
     def open_kio_location(self, location: str) -> bool:
         """Open a non-local URL through KDE's KIO service when available."""
         url = str(location)
+        if QUrl(url).scheme().casefold() == 'admin':
+            return False
         if self.name == tr('linux') and self.tool_path(tr('kioclient')):
             result = QProcess.startDetached(self.tool_path(tr('kioclient')), [tr('exec'), url])
             return result[0] if isinstance(result, tuple) else bool(result)
@@ -321,6 +323,8 @@ class PlatformServices:
 
     def inventory_batches(self, location, cancelled, changed=None):
         from .inventory import inventory
+        if QUrl(str(location)).scheme().casefold() == 'admin':
+            raise OSError('Accès administrateur explicite requis')
         tool = self.tool_path('mirivue-kio-list')
         if not tool or not str(location).strip():
             raise OSError('Inventaire KIO indisponible')
@@ -410,6 +414,8 @@ class PlatformServices:
         """Send one request to the session-scoped KIO service."""
         if outcome is not None:
             outcome['started'] = False
+        if any(QUrl(str(value)).scheme().casefold() == 'admin' for value in (*sources, destination)):
+            return False, tr('Utilisez l’accès administrateur explicite depuis un dossier local.')
         if cancelled is not None and cancelled():
             return False, tr('Transfert annulé.')
         with _kio_turn(self._kio_lock, cancelled) as acquired:
@@ -596,6 +602,8 @@ class PlatformServices:
     def transfer_kio(self, sources: list[str], destination: str, move: bool = False, progress=None, cancelled=None, operation=None, outcome=None) -> tuple[bool, str]:
         if outcome is not None:
             outcome['started'] = False
+        if any(QUrl(str(value)).scheme().casefold() == 'admin' for value in (*sources, destination)):
+            return False, tr('Utilisez l’accès administrateur explicite depuis un dossier local.')
         command = operation or (tr('move') if move else tr('copy'))
         # Extraction is a copy from a KIO archive URL.  Keep its distinct
         # user-facing label in Mirivue while sending the native copy command

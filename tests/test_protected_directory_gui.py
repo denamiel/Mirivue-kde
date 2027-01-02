@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QSettings, QTimer, Qt
+from PySide6.QtWidgets import QApplication, QMessageBox
 from PySide6.QtTest import QTest
 
 class TestProtectedDirectory(unittest.TestCase):
@@ -61,11 +61,30 @@ class TestProtectedDirectory(unittest.TestCase):
                         self.assertEqual(right.folder, str(populated))
                         self.assertEqual([r.path.name for r in right.model.rows], ['visible.txt'])
                         self.assertFalse(right.worker.listing_failed)
+                        self.assertTrue(left.access_banner.isVisible())
+                        self.assertTrue(right.access_banner.isHidden())
+                        deadline = time.monotonic() + 5
+                        while left.admin_probe is not None and time.monotonic() < deadline:
+                            QTest.qWait(20)
+                        self.assertIsNone(left.admin_probe)
+                        # If the native worker exists, cancelling the warning
+                        # must keep the actual pane local and read neither
+                        # the inaccessible directory nor any admin URL.
+                        if not left.admin_button.isHidden():
+                            def refuse():
+                                modal = app.activeModalWidget()
+                                if isinstance(modal, QMessageBox):
+                                    modal.button(QMessageBox.StandardButton.No).click()
+                            QTimer.singleShot(100, refuse)
+                            QTest.mouseClick(left.admin_button, Qt.MouseButton.LeftButton)
+                            self.assertEqual(window.folder, str(denied))
+                            self.assertTrue(window.worker.access_denied)
                         window.navigate(str(populated))
                         wait()
                         self.assertFalse(window.worker.listing_failed)
                         self.assertEqual([row.path.name for row in window.model.rows], ['visible.txt'])
                         self.assertEqual(window.table.empty_message, '')
+                        self.assertTrue(left.access_banner.isHidden())
                         window.navigate(str(empty))
                         wait()
                         self.assertEqual(window.table.empty_message, tr('Le dossier est vide.'))

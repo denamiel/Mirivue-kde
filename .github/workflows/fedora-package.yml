@@ -74,6 +74,7 @@ jobs:
           dnf -y install shadow-utils util-linux
           useradd -m mirivue-access-test
           runuser -u mirivue-access-test -- env QT_QPA_PLATFORM=offscreen MIRIVUE_TEST_UNPRIVILEGED=1 PYTHONPATH="$PWD:$PWD/tests" dbus-run-session -- timeout 120 python3 -m unittest discover -s "$PWD/tests" -p test_protected_directory_gui.py -v
+          runuser -u mirivue-access-test -- env QT_QPA_PLATFORM=offscreen MIRIVUE_TEST_UNPRIVILEGED=1 PYTHONPATH="$PWD:$PWD/tests" dbus-run-session -- timeout 60 python3 -m unittest discover -s "$PWD/tests" -p test_admin_boundary.py -v
       - name: Annuler une confirmation KDE effectivement visible sous X11
         if: matrix.fedora == '45'
         env:
