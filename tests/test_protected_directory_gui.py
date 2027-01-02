@@ -35,15 +35,22 @@ class TestProtectedDirectory(unittest.TestCase):
                     window.show()
                     def wait():
                         deadline = time.monotonic() + 20
-                        while window.scanning and time.monotonic() < deadline:
+                        while any(p.scanning for p in window.panes) and time.monotonic() < deadline:
                             QTest.qWait(20)
-                        self.assertFalse(window.scanning)
+                        self.assertFalse(any(p.scanning for p in window.panes))
                         app.processEvents()
                     try:
                         window.prepare_startup_browsing(str(empty))
+                        window.start_browsing()
                         wait()
                         self.assertFalse(window.worker.listing_failed)
                         self.assertEqual(window.table.empty_message, tr('Le dossier est vide.'))
+                        window.set_split_view(True)
+                        wait()
+                        left, right = window.panes
+                        window.run_in_pane(right, window.navigate, str(populated))
+                        wait()
+                        window.activate_pane(left)
                         window.navigate(str(denied))
                         wait()
                         self.assertTrue(window.worker.listing_failed)
@@ -51,6 +58,9 @@ class TestProtectedDirectory(unittest.TestCase):
                         for view in (window.table, window.icons, window.compact):
                             self.assertEqual(view.empty_message, tr('Autorisation requise pour entrer dans ce dossier.'))
                         self.assertEqual(len(window.model.rows), 0)
+                        self.assertEqual(right.folder, str(populated))
+                        self.assertEqual([r.path.name for r in right.model.rows], ['visible.txt'])
+                        self.assertFalse(right.worker.listing_failed)
                         window.navigate(str(populated))
                         wait()
                         self.assertFalse(window.worker.listing_failed)
