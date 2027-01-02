@@ -636,7 +636,7 @@ jobs:
     # A merged, increasing version is the publication decision. Every stable
     # qualification must succeed; PRs and scheduled checks cannot publish.
     if: github.ref == 'refs/heads/main' && needs.publication-plan.outputs.publish == 'true'
-    needs: [publication-plan, rpm, python, testlab, testlab-wayland, qualification-complete, plasma-vm, medias-session, fichiers-images]
+    needs: [publication-plan, rpm, python, testlab, testlab-wayland, qualification-complete, plasma-vm, medias-session, fichiers-images, admin-polkit-vm]
     runs-on: ubuntu-latest
     environment: publication-copr
     permissions:
