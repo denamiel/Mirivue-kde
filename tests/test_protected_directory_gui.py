@@ -1,5 +1,6 @@
 """Real native KIO and GUI distinction between permission denial and emptiness."""
 import os
+import subprocess
 import tempfile
 import time
 import unittest
@@ -67,6 +68,11 @@ class TestProtectedDirectory(unittest.TestCase):
                         while left.admin_probe is not None and time.monotonic() < deadline:
                             QTest.qWait(20)
                         self.assertIsNone(left.admin_probe)
+                        from mirivue.platform_services import services
+                        helper=services.tool_path('mirivue-kio-open')
+                        available=bool(helper and subprocess.run([helper,'--admin-available'],
+                            capture_output=True,timeout=10).returncode==0)
+                        self.assertEqual(not left.admin_button.isHidden(),available)
                         # If the native worker exists, cancelling the warning
                         # must keep the actual pane local and read neither
                         # the inaccessible directory nor any admin URL.
