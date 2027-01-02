@@ -304,6 +304,8 @@ def qcodes_du_caractere(c):
     """Touches QMP (qcodes) pour un caractère : lettres, chiffres et espace uniquement."""
     if c == ' ':
         return ['spc']
+    if c == '/':
+        return ['slash']
     if c.isascii() and c.isalpha():
         return ['shift', c.lower()] if c.isupper() else [c]
     if c.isascii() and c.isdigit():
@@ -466,6 +468,15 @@ def main(arguments=None):
                     faits.add(jalon)
                     rang += 1
                     capturer(qmp, tmp, art, jalon, rang, t0, captures)
+            if o.admin and 'TESTLAB-ATTENTE-LANCEMENT-ADMIN' in texte and 'admin-launch' not in faits:
+                faits.add('admin-launch')
+                envoyer_touches(qmp, ['alt','f2'])
+                time.sleep(2)
+                taper_texte(qmp, 'bash /tmp/mirivueadminprobe')
+                rang += 1
+                capturer(qmp, tmp, art, 'admin-launch-command', rang, t0, captures)
+                envoyer_touches(qmp, ['ret'])
+                rapport['admin_lancement_envoye']=True
             if o.admin and 'TESTLAB-ATTENTE-REFUS-POLKIT' in texte and 'admin-refus' not in faits:
                 # Guest has positively identified the real agent window.
                 # Escape rejects authentication; no password is supplied.
@@ -517,10 +528,12 @@ def main(arguments=None):
                 'mirivue_nevra':attendu.get('rpm_nevra'),'admin_reseau':'lo',
                 'admin_denied':'oui','admin_warning_no':'oui','admin_polkit':'oui',
                 'admin_cancelled':'oui','admin_authorization_not_granted':'oui','admin_local_unchanged':'oui',
-                'admin_fixture_unchanged':'oui','admin_gui_unprivileged':'oui','admin_exit':'0'}
+                'admin_fixture_unchanged':'oui','admin_gui_unprivileged':'oui','admin_desktop_launch':'oui','admin_exit':'0'}
         for key,value in values.items():
             if not value or mesures.get(key)!=value:
                 erreurs.append(f'{key}={mesures.get(key)!r}, attendu {value!r}')
+        if not rapport.get('admin_lancement_envoye'):
+            erreurs.append('Lancement QMP du bureau non envoyé')
         if not rapport.get('admin_refus_envoye'):
             erreurs.append("Refus QMP non envoyé")
     else:

@@ -118,13 +118,41 @@ printf 'liveuser:mirivuefixture2027\n' | chpasswd
 pkaction --action-id org.kde.kio.admin.commands --verbose
 if pgrep -u liveuser -x plasma-welcome >/dev/null; then pkill -TERM -u liveuser -x plasma-welcome || true; fi
 sleep 3
-mapfile -d '' -t env_session < /proc/$(proc_pid plasmashell)/environ
-env_app=()
-for v in "${env_session[@]}"; do case $v in DISPLAY=*|XAUTHORITY=*|QT_QPA_PLATFORM=*) ;; *) env_app+=("$v");; esac; done
-log=/tmp/admin-gui-fixture.log
-runuser -u liveuser -- env -i "${env_app[@]}" PYTHONPATH=/usr/lib64/mirivue-kde PATH=/usr/lib64/mirivue-kde/tools:/usr/bin:/bin \
-    python3 "$media/admin_gui_probe.py" "$base" "$foreign" > "$log" 2>&1 &
+# runuser launched from the serial getty creates a *different* PAM/logind
+# session (session-3.scope), while the graphical Polkit agent serves the
+# desktop session. Prove the actual desktop launch via KRunner and QMP.
+# No agent or authorization configuration is changed.
+log="$base/admin-gui-fixture.log"
+cat > /tmp/mirivueadminprobe <<'PROBE'
+#!/bin/bash
+set -u
+base=/home/liveuser/mirivue-admin-fixture
+[[ "$(id -u)" != 0 && "${XDG_SESSION_TYPE:-}" == wayland ]] || exit 2
+unset DISPLAY XAUTHORITY
+export QT_QPA_PLATFORM=wayland
+export PYTHONPATH=/usr/lib64/mirivue-kde PATH=/usr/lib64/mirivue-kde/tools:/usr/bin:/bin
+python3 /mnt/t/admin_gui_probe.py "$base" '/home/mirivue-admin-fixture #?%é' > "$base/admin-gui-fixture.log" 2>&1 &
 probe=$!
+echo "$probe" > "$base/probe-pid"
+code=0
+wait "$probe" || code=$?
+echo "$code" > "$base/probe-exit"
+exit "$code"
+PROBE
+chmod 755 /tmp/mirivueadminprobe
+echo 'TESTLAB-ATTENTE-LANCEMENT-ADMIN'
+for _ in {1..60}; do [[ -s "$base/probe-pid" ]] && break; sleep 1; done
+test -s "$base/probe-pid"
+probe=$(cat "$base/probe-pid")
+test "$(ps -o uid= -p "$probe" | xargs)" = "$uid"
+echo "admin_probe_pid=$probe"
+cat "/proc/$probe/cgroup"
+# Verify this is not the former serial getty/runuser session.
+if grep -Eq 'session-[0-9]+\.scope' "/proc/$probe/cgroup" &&
+   ! grep -Fq "session-$sid.scope" "/proc/$probe/cgroup"; then
+    echo 'Probe launched outside the actual desktop session'; exit 1
+fi
+echo 'admin_desktop_launch=oui'
 await_marker() {
     for i in {1..60}; do
         if grep -Fqx "$1" "$log"; then return 0; fi
@@ -184,7 +212,8 @@ jalon admin-cancelled 4
 # Signal the unprivileged probe after the real auth dialog has disappeared.
 dans_session touch "$base/cancelled"
 await_marker ADMIN_LOCAL_UNCHANGED_OK
-wait "$probe"
+for _ in {1..30}; do [[ -s "$base/probe-exit" ]] && break; sleep 1; done
+test "$(cat "$base/probe-exit")" = 0
 cat "$log"
 echo 'admin_local_unchanged=oui'
 test "$(stat -c '%u:%g:%a' "$foreign" "$foreign/protected.txt")" = "$before"
