@@ -191,6 +191,7 @@ jobs:
             cmake -S native -B qualification-native -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIRIVUE_NAVIGATOR_TESTS=ON
             cmake --build qualification-native --parallel 2
             useradd --system --no-create-home --home-dir /nonexistent --shell /sbin/nologin mirivue-testlab
+            useradd --system --no-create-home --home-dir /nonexistent --shell /sbin/nologin mirivue-protected-owner
             groupadd --system testlab-rendu
             usermod -aG testlab-rendu mirivue-testlab
             chgrp testlab-rendu /dev/dri/renderD128
